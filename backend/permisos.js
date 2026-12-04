@@ -49,7 +49,7 @@ const MODULOS = [
     editar: 'Registrar baños de todos y hacer el programa (Configuración → Baños). Quien tiene al residente en su rol del día puede registrar su baño aunque no tenga este permiso.' } },
   { id: 'actividades', seccion: 'Actividades', label: 'Actividades del personal', acciones: {
     ver: 'Ver el monitoreo: cuánto lleva cada persona. (Sus propias actividades las ve cualquiera.)',
-    editar: 'Armar el Rol del día y las actividades fijas (Configuración → Actividades).' } },
+    editar: 'Crear y repartir actividades: por persona y Rol del día (Centro → Organizar actividades).' } },
   { id: 'asistencia', seccion: 'Actividades', label: 'Entradas y salidas', acciones: {
     ver: 'Ver el registro del día y los días laborados de todos. (Marcar su propia entrada lo puede hacer cualquiera.)',
     crear: 'Poner a mano una entrada o salida (cuando alguien no pudo marcar).',

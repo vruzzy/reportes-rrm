@@ -168,7 +168,7 @@ function especialDe(c) {
 const horasDe = (c, t) => especialDe(c)?.horas ?? t.horas;
 const etiquetaCeldaDe = (c, t) => especialDe(c)?.etiqueta || t?.etiqueta || c?.turno || '';
 
-const AUSENCIAS = { falta: 'No llegó', permiso: 'Permiso sin goce', permiso_pagado: 'Permiso con goce' };
+const AUSENCIAS = { falta: 'Faltó', permiso: 'Permiso sin goce', permiso_pagado: 'Permiso con goce' };
 // Cada persona tiene tres sueldos: turno normal (8 h), turno de 12 h y nocturno.
 // Un turno de otra duración se paga proporcional al normal de 8 h (7 h = normal ÷ 8 × 7).
 const PAGO = { normal: 'Normal (8 h)', doce: '12 horas', noche: 'Nocturno' };
@@ -222,7 +222,7 @@ function registrar(lunes, fecha, personalId, descripcion, usuario) {
 function configNomina() {
   const f = db.prepare("SELECT valor FROM act_config WHERE clave = 'nomina_config'").get();
   let v = {}; try { v = f ? JSON.parse(f.valor) : {} } catch {}
-  return { horas_extra: !!v.horas_extra };
+  return { horas_extra: !!v.horas_extra, patron_nombre: String(v.patron_nombre || ''), patron_rfc: String(v.patron_rfc || '') };
 }
 
 /** Nómina de una semana, calculada del horario. */
@@ -755,7 +755,11 @@ router.get('/config', requierePermiso('personal', 'ver'), (req, res) => res.json
 router.put('/config', requierePermiso('nomina', 'editar'), (req, res) => {
   try {
     const antes = configNomina();
-    const nueva = { ...antes, horas_extra: !!req.body?.horas_extra };
+    const b = req.body || {};
+    const nueva = { ...antes };
+    if ('horas_extra' in b) nueva.horas_extra = !!b.horas_extra;
+    if ('patron_nombre' in b) nueva.patron_nombre = String(b.patron_nombre || '').trim().slice(0, 120);
+    if ('patron_rfc' in b) nueva.patron_rfc = String(b.patron_rfc || '').trim().toUpperCase().slice(0, 20);
     db.prepare("INSERT INTO act_config (clave, valor) VALUES ('nomina_config', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor").run([JSON.stringify(nueva)]);
     if (antes.horas_extra !== nueva.horas_extra) registrar(lunesDe(L.hoyMexico()), null, null, nueva.horas_extra ? 'Activó el pago de horas extra' : 'Desactivó el pago de horas extra', req.usuario);
     res.json(nueva);

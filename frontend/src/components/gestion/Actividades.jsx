@@ -4,7 +4,7 @@ import { Dialogo } from './CatalogoMedicamentos'
 import { fechaLocal } from './signosVitales'
 import { Avatar, DiaBarra, DialogoBano, EstadoBano } from './Banos'
 import {
-  Check, Loader2, Plus, Pencil, Trash2, Users, User, Bath, Copy, StickyNote, Clock, ChevronDown, ListChecks,
+  Check, Loader2, Plus, Pencil, Trash2, Users, User, Bath, Copy, StickyNote, Clock, ChevronDown, ListChecks, ArrowRightLeft,
 } from 'lucide-react'
 import './medicacion.css'
 import './actividades.css'
@@ -61,22 +61,37 @@ function Avance({ hechas, total, grande }) {
   )
 }
 
-export default function Actividades({ usuario, permisos, inicial }) {
-  const puedeVer = !!permisos.actividades
-  const puedeAsignar = permisos.actividades === 'editar'
-  const [vista, setVista] = useState(() => (inicial === 'rol' && permisos.actividades === 'editar') || (inicial === 'monitoreo' && permisos.actividades) ? inicial : 'mias')
-
+/** Mis actividades: solo lo que le toca a quien entró. */
+export default function Actividades({ usuario }) {
   return (
     <div className="ac-root">
-      <header className="gl-header"><h1>{{ mias: 'Mis actividades', rol: 'Rol del día', monitoreo: 'Monitoreo de actividades' }[vista]}</h1></header>
-      {puedeVer && (
-        <div className="rl-tabs" role="tablist">
-          <button role="tab" aria-selected={vista === 'mias'} className={vista === 'mias' ? 'active' : ''} onClick={() => setVista('mias')}>Mis actividades</button>
-          {puedeAsignar && <button role="tab" aria-selected={vista === 'rol'} className={vista === 'rol' ? 'active' : ''} onClick={() => setVista('rol')}>Rol del día</button>}
-          <button role="tab" aria-selected={vista === 'monitoreo'} className={vista === 'monitoreo' ? 'active' : ''} onClick={() => setVista('monitoreo')}>Monitoreo</button>
-        </div>
-      )}
-      {vista === 'mias' ? <MisActividades usuario={usuario} />
+      <header className="gl-header"><h1>Mis actividades</h1></header>
+      <MisActividades usuario={usuario} />
+    </div>
+  )
+}
+
+/** Centro → Organizar actividades: aquí se crean y reparten (tabla de la semana, por persona, Rol del día) y se monitorean. */
+export function OrganizarActividades({ permisos, inicial }) {
+  const puedeAsignar = permisos.actividades === 'editar'
+  const tabs = [
+    puedeAsignar && ['persona', 'Por persona'],
+    puedeAsignar && ['rol', 'Rol del día'],
+    ['monitoreo', 'Monitoreo'],
+  ].filter(Boolean)
+  const [vista, setVistaA] = useState(() => {
+    if (tabs.some(t => t[0] === inicial)) return inicial
+    try { const g = localStorage.getItem('rrm_organizar_vista'); if (tabs.some(t => t[0] === g)) return g } catch { /* nada */ }
+    return tabs[0][0]
+  })
+  const setVista = (v) => { setVistaA(v); try { localStorage.setItem('rrm_organizar_vista', v) } catch { /* nada */ } }
+  return (
+    <div className="ac-root">
+      <header className="gl-header"><h1>Organizar actividades</h1></header>
+      <div className="rl-tabs" role="tablist">
+        {tabs.map(([id, l]) => <button key={id} role="tab" aria-selected={vista === id} className={vista === id ? 'active' : ''} onClick={() => setVista(id)}>{l}</button>)}
+      </div>
+      {vista === 'persona' ? <Asignar />
         : vista === 'rol' ? <RolDia />
         : <Monitoreo />}
     </div>
@@ -353,6 +368,7 @@ export function Asignar() {
   const [agregando, setAgregando] = useState(false)
   const [editando, setEditando] = useState(null)
   const [copiar, setCopiar] = useState(false)
+  const [pasando, setPasando] = useState(false)
   const [aviso, setAviso] = useState('')
 
   const cargar = useCallback(async () => {
@@ -390,6 +406,7 @@ export function Asignar() {
   ]
 
   return (<>
+    {(<>
     <p className="ac-ayuda">Aquí va lo que se repite igual siempre (por ejemplo, cada lunes o todos los días). Lo que cambia de un día a otro se reparte en <b>Rol del día</b>.</p>
     <div className="ac-asignar">
       <aside className="ac-panel ac-quienes">
@@ -424,6 +441,7 @@ export function Asignar() {
               <span className="ac-sutil">{lista.length ? `${lista.length} ${lista.length === 1 ? 'actividad' : 'actividades'} · se repiten solas` : 'Sin actividades todavía'}</span>
             </div>
             <div className="ac-rutinas-acc">
+              {lista.length > 0 && <button className="rl-btn" onClick={() => { setPasando(true); setAviso('') }}><ArrowRightLeft /> Pasar a otra persona</button>}
               <button className="rl-btn" onClick={() => setCopiar(true)}><Copy /> Copiar de otra persona</button>
               {!agregando && <button className="rl-btn rl-btn-primary" onClick={() => { setAgregando(true); setAviso('') }}><Plus /> Agregar actividades</button>}
             </div>
@@ -450,12 +468,18 @@ export function Asignar() {
         <DialogoEditar rutina={editando} opciones={opciones} onCerrar={() => setEditando(null)}
           onGuardada={(r) => { setRutinas(l => l.map(x => (x.id === r.id ? r : x))); setEditando(null) }} />
       )}
+      {pasando && (
+        <DialogoPasar origen={sel} lista={lista} opciones={opciones.filter(o => !(o.tipo === sel.tipo && o.id === sel.id))}
+          onCerrar={() => setPasando(false)}
+          onHecho={async (n, nombre, dias) => { setPasando(false); await cargar(); setAviso(`Listo: ${n} ${n === 1 ? 'actividad' : 'actividades'} de ${dias} ahora ${n === 1 ? 'le toca' : 'le tocan'} a ${nombre}.`) }} />
+      )}
       {copiar && (
         <DialogoCopiar destino={sel} opciones={opciones.filter(o => !(o.tipo === sel.tipo && o.id === sel.id))} rutinas={rutinas}
           onCerrar={() => setCopiar(false)}
           onCopiado={async (n, omitidas) => { setCopiar(false); await cargar(); setAviso(`Se copiaron ${n} ${n === 1 ? 'actividad' : 'actividades'}${omitidas ? ` (${omitidas} ya las tenía)` : ''}.`) }} />
       )}
     </div>
+    </>)}
   </>)
 }
 
@@ -603,6 +627,63 @@ function DialogoEditar({ rutina, opciones, onCerrar, onGuardada }) {
             {opciones.map(o => <option key={`${o.tipo}:${o.id}`} value={`${o.tipo}:${o.id}`}>{o.tipo === 'rol' ? `Puesto: ${o.nombre}` : `${o.nombre} (${o.sub})`}</option>)}
           </select></label>
         <CamposRepeticion f={f} set={set} />
+        {error && <div className="rl-error ac-error">{error}</div>}
+      </div>
+    </Dialogo>
+  )
+}
+
+/** "El martes lo hace otra persona": elige actividades, a quién y qué días. */
+function DialogoPasar({ origen, lista, opciones, onCerrar, onHecho }) {
+  const [ids, setIds] = useState(() => new Set(lista.map(r => r.id)))
+  const [a, setA] = useState(opciones[0] ? `${opciones[0].tipo}:${opciones[0].id}` : '')
+  const [dias, setDias] = useState([])
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState('')
+  const toggle = (id) => setIds(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const toggleDia = (v) => setDias(l => (l.includes(v) ? l.filter(x => x !== v) : [...l, v]))
+  const quien = opciones.find(o => `${o.tipo}:${o.id}` === a)
+  const nombreDias = DIAS_SEMANA.filter(d => dias.includes(d.v)).map(d => d.largo.toLowerCase())
+  const listaDias = nombreDias.length === 7 ? 'todos los días' : nombreDias.length > 1 ? `${nombreDias.slice(0, -1).join(', ')} y ${nombreDias.at(-1)}` : nombreDias[0]
+
+  async function pasar() {
+    const [tipo, id] = a.split(':')
+    setOcupado(true); setError('')
+    try {
+      const r = await enviar(`${API}/rutinas/pasar`, 'POST', { ids: [...ids], a: { tipo, id: tipo === 'rol' ? id : Number(id) }, dias })
+      onHecho(r.pasadas, quien?.nombre || '', listaDias)
+    } catch (e) { setError(e.message); setOcupado(false) }
+  }
+
+  return (
+    <Dialogo titulo="Pasar a otra persona" sub={`Actividades de ${origen.tipo === 'rol' ? `el puesto ${origen.nombre}` : origen.nombre}`} onCerrar={onCerrar}
+      pie={<><button className="rl-btn" onClick={onCerrar} disabled={ocupado}>Cancelar</button>
+        <button className="rl-btn rl-btn-primary" onClick={pasar} disabled={ocupado || !a || !ids.size || !dias.length}>{ocupado ? <Loader2 className="cd-spin" /> : <ArrowRightLeft />} Pasar {ids.size || ''}</button></>}>
+      <div className="ac-form">
+        <div className="ac-campo">
+          <span className="ac-campo-titulo">1. ¿Cuáles? <button type="button" className="rl-link ac-pasar-todas" onClick={() => setIds(ids.size === lista.length ? new Set() : new Set(lista.map(r => r.id)))}>{ids.size === lista.length ? 'Ninguna' : 'Todas'}</button></span>
+          <ul className="ac-pasar-lista">
+            {lista.map(r => (
+              <li key={r.id}><label><input type="checkbox" checked={ids.has(r.id)} onChange={() => toggle(r.id)} /> <span>{r.titulo}<em>{textoRepeticion(r)}</em></span></label></li>
+            ))}
+          </ul>
+        </div>
+        <label className="ac-campo"><span className="ac-campo-titulo">2. ¿A quién?</span>
+          <select className="md-input" value={a} onChange={e => setA(e.target.value)}>
+            {opciones.map(o => <option key={`${o.tipo}:${o.id}`} value={`${o.tipo}:${o.id}`}>{o.tipo === 'rol' ? `Puesto: ${o.nombre}` : `${o.nombre} (${o.sub})`}</option>)}
+          </select></label>
+        <div className="ac-campo">
+          <span className="ac-campo-titulo">3. ¿Qué días le tocan?</span>
+          <div className="ac-dias ac-dias-grandes">
+            {DIAS_SEMANA.map(d => (
+              <button key={d.v} type="button" className={dias.includes(d.v) ? 'on' : ''} onClick={() => toggleDia(d.v)} aria-pressed={dias.includes(d.v)} title={d.largo}>{d.largo.slice(0, 2)}</button>
+            ))}
+            <button type="button" className="ac-atajo" onClick={() => setDias([0, 1, 2, 3, 4, 5, 6])}>Todos</button>
+          </div>
+        </div>
+        {dias.length > 0 && quien && (
+          <p className="ac-pasar-resumen">{nombreDias.length === 7 ? 'Todos los días' : <>El <b>{listaDias}</b></>} las hace <b>{quien.nombre}</b>. {origen.nombre} deja de tenerlas esos días; los demás días las sigue teniendo.</p>
+        )}
         {error && <div className="rl-error ac-error">{error}</div>}
       </div>
     </Dialogo>

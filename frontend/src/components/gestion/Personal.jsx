@@ -4,12 +4,13 @@ import { Dialogo } from './CatalogoMedicamentos'
 import { fechaLocal } from './signosVitales'
 import {
   ChevronLeft, ChevronRight, Copy, Loader2, Check, Paintbrush, X, Plus, Pencil, Lock, Unlock, History, Download,
-  ChevronDown, ChevronUp, UserPlus, Search, CircleAlert, Moon, CalendarDays, Save, Send, FileText,
+  ChevronDown, ChevronUp, UserPlus, Search, CircleAlert, Moon, CalendarDays, Save, Send, FileText, Printer,
 } from 'lucide-react'
 import './medicacion.css'
 import './actividades.css'
 import './personal.css'
 import CalendarioHorario from './CalendarioHorario'
+import { htmlRecibos, imprimirHtml, montosRecibo } from './recibos'
 
 // Personal: horario semanal (como el Excel que se mandaba por WhatsApp), nómina calculada de ese horario,
 // perfiles del personal y la lista de turnos.
@@ -26,7 +27,8 @@ export default function Personal({ permisos, acciones = {} }) {
   const verNomina = !!permisos.nomina
   const [vista, setVista] = useState('horario')
   const [lunes, setLunes] = useState(lunesDe(fechaLocal()))
-  const tabs = [['horario', 'Horario semanal'], !!permisos.asistencia && ['laborados', 'Días laborados'], verNomina && ['nomina', 'Nómina'], ['perfiles', 'Perfiles']].filter(Boolean)
+  const verAsistencia = !!permisos.asistencia
+  const tabs = [['horario', 'Horario semanal'], verAsistencia && ['laborados', 'Días laborados'], verAsistencia && ['registro', 'Registro de entradas y salidas'], verNomina && ['nomina', 'Nómina'], ['perfiles', 'Perfiles']].filter(Boolean)
   return (
     <div className="pe-root">
       <header className="gl-header"><h1>{tabs.find(t => t[0] === vista)?.[1]}</h1></header>
@@ -34,7 +36,8 @@ export default function Personal({ permisos, acciones = {} }) {
         {tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={vista === id} className={vista === id ? 'active' : ''} onClick={() => setVista(id)}>{label}</button>)}
       </div>
       {vista === 'horario' ? <Horario lunes={lunes} setLunes={setLunes} puedeEditar={puedeEditar} verNomina={verNomina} puedeNomina={permisos.nomina === 'editar'} onIrPerfiles={() => setVista('perfiles')} />
-        : vista === 'laborados' ? <Laborados />
+        : vista === 'laborados' ? <Laborados key="horario" modo="horario" />
+        : vista === 'registro' ? <Laborados key="marcas" modo="marcas" />
         : vista === 'nomina' ? <Nomina lunes={lunes} setLunes={setLunes} puedeEditar={permisos.nomina === 'editar'} />
         : <Perfiles puedeEditar={puedeEditar} puedeCrear={(acciones.personal || []).includes('crear')} />}
     </div>
@@ -79,6 +82,7 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
   const [verCambios, setVerCambios] = useState(false)
   const [copiando, setCopiando] = useState(false)
   const [publicando, setPublicando] = useState(false)
+  const [recibos, setRecibos] = useState(false)
 
   const cargar = useCallback(async () => {
     setError('')
@@ -167,13 +171,16 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
     <div className="pe-horario">
       <div className="pe-barra">
         <SemanaBarra lunes={lunes} setLunes={setLunes} />
-        {editable && (
+        {(editable || nomina?.filas?.length > 0) && (
           <div className="pe-acciones">
+            {nomina?.filas?.length > 0 && <button className="rl-btn" onClick={() => setRecibos(true)}><Printer /> Recibos</button>}
+            {editable && <>
             <button className="rl-btn" onClick={() => (vacia ? copiarSemana() : setCopiando(true))} disabled={!datos.anterior_tiene}
               title={datos.anterior_tiene ? '' : 'La semana pasada no tiene horario'}><Copy /> Copiar semana pasada</button>
             <button className="rl-btn rl-btn-primary" onClick={publicar} disabled={publicando || vacia || (datos.publicacion && !pendientes.size)}>
               {publicando ? <Loader2 className="cd-spin" /> : <Save />} Guardar horario{datos.publicacion && pendientes.size ? ` (${pendientes.size})` : ''}
             </button>
+            </>}
           </div>
         )}
       </div>
@@ -291,6 +298,7 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
         )}
       </>)}
 
+      {recibos && <DialogoRecibos lunes={lunes} nomina={nomina} onCerrar={() => setRecibos(false)} />}
       {editando && (
         <DialogoCelda persona={editando.persona} fecha={editando.fecha} celda={celdas[`${editando.persona.id}|${editando.fecha}`]} turnos={activos} ts={ts}
           onCerrar={() => setEditando(null)}
@@ -311,12 +319,13 @@ function DialogoCelda({ persona, fecha, celda, turnos, ts, onCerrar, onGuardar }
   const [especial, setEspecial] = useState(!!celda?.especial_inicio)
   const [entra, setEntra] = useState(celda?.especial_inicio || '07:00')
   const [sale, setSale] = useState(celda?.especial_fin || '13:00')
+  const [falto, setFalto] = useState(celda?.ausencia === 'falta')
   const trabaja = ts[turno]?.tipo === 'trabajo'
 
   function guardar() {
     const conEsp = trabaja && especial && entra && sale
     // Lo que ya tenía la celda de antes (faltas, horas extra, notas) se conserva
-    onGuardar({ personal_id: persona.id, fecha, turno, ausencia: trabaja ? (celda?.ausencia || '') : '', horas_extra: trabaja ? (celda?.horas_extra || 0) : 0,
+    onGuardar({ personal_id: persona.id, fecha, turno, ausencia: !trabaja ? '' : falto ? 'falta' : (celda?.ausencia === 'falta' ? '' : celda?.ausencia || ''), horas_extra: trabaja ? (celda?.horas_extra || 0) : 0,
       nota: celda?.nota || '', cubre_a: celda?.cubre_a || null, especial_inicio: conEsp ? entra : '', especial_fin: conEsp ? sale : '' })
   }
 
@@ -330,6 +339,14 @@ function DialogoCelda({ persona, fecha, celda, turnos, ts, onCerrar, onGuardar }
         </div>
       </div>
       {trabaja && (
+        <div className="md-campo">
+          <button type="button" className={`pe-falto${falto ? ' on' : ''}`} onClick={() => setFalto(v => !v)} aria-pressed={falto}>
+            <X /> {falto ? 'Faltó este día' : 'Marcar que faltó'}
+          </button>
+          <span className="ac-sutil pe-falto-ayuda">Para cuando tenía turno y el mismo día no vino. Si avisó antes, mejor pon <b>/ No le toca</b>. La falta no se paga.</span>
+        </div>
+      )}
+      {trabaja && (
         <div className="md-campo pe-especial">
           <label className="pe-check"><input type="checkbox" checked={especial} onChange={e => setEspecial(e.target.checked)} /> Horario especial (por ejemplo 7 a 1, o una situación extraordinaria)</label>
           {especial && (
@@ -342,6 +359,41 @@ function DialogoCelda({ persona, fecha, celda, turnos, ts, onCerrar, onGuardar }
         </div>
       )}
       <p className="ac-sutil">El cambio queda en borrador hasta que toques <b>Guardar horario</b>.</p>
+    </Dialogo>
+  )
+}
+
+// ── Recibos de pago para imprimir ───────────────────────────────────────────
+function DialogoRecibos({ lunes, nomina, onCerrar }) {
+  const filas = useMemo(() => (nomina?.filas || []).filter(f => montosRecibo(f).neto > 0).map((f, i) => ({ ...f, no: i + 1 })), [nomina])
+  const [elegidos, setElegidos] = useState(() => new Set(filas.map(f => f.personal_id)))
+  const [patron, setPatron] = useState(null)
+  useEffect(() => { pedir(`${API}/config`).then(c => setPatron({ nombre: c.patron_nombre, rfc: c.patron_rfc })).catch(() => setPatron({ nombre: '', rfc: '' })) }, [])
+  const imprimir = (lista) => imprimirHtml(htmlRecibos(lista, lunes, patron || {}))
+  const marcar = (id) => setElegidos(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const seleccion = filas.filter(f => elegidos.has(f.personal_id))
+  return (
+    <Dialogo titulo={`Recibos · ${rangoSemana(lunes)}`} onCerrar={onCerrar}
+      pie={<><button className="rl-btn" onClick={onCerrar}>Cerrar</button>
+        <button className="rl-btn rl-btn-primary" disabled={!seleccion.length || !patron} onClick={() => imprimir(seleccion)}><Printer /> Imprimir {seleccion.length === filas.length ? 'todos' : seleccion.length} ({seleccion.length})</button></>}>
+      {!nomina?.cerrada && <p className="pe-rec-nota"><CircleAlert /> La nómina de esta semana todavía no se cierra: si cambias el horario, cambian los montos.</p>}
+      {patron && !patron.nombre && <p className="pe-rec-nota"><CircleAlert /> Falta el nombre y RFC del patrón. Se ponen en Configuración → Nómina.</p>}
+      {!filas.length ? <p className="ac-vacio">Nadie tiene pago esta semana.</p> : (<>
+        <div className="pe-rec-todos">
+          <button className="rl-link" onClick={() => setElegidos(new Set(filas.map(f => f.personal_id)))}>Todos</button>
+          <button className="rl-link" onClick={() => setElegidos(new Set())}>Ninguno</button>
+        </div>
+        <ul className="pe-rec-lista">
+          {filas.map(f => (
+            <li key={f.personal_id}>
+              <label><input type="checkbox" checked={elegidos.has(f.personal_id)} onChange={() => marcar(f.personal_id)} />
+                <span>{f.nombre}{f.puesto && <em>{f.puesto}</em>}</span></label>
+              <b>{dinero(montosRecibo(f).neto)}</b>
+              <button className="rl-btn pe-rec-uno" disabled={!patron} onClick={() => imprimir([f])} title={`Imprimir solo el de ${f.nombre}`}><Printer /> Solo este</button>
+            </li>
+          ))}
+        </ul>
+      </>)}
     </Dialogo>
   )
 }
@@ -755,90 +807,152 @@ export function Turnos() {
   )
 }
 
-// ── Días laborados ───────────────────────────────────────────────────────────
-// Lo programado en el horario guardado contra las entradas y salidas: días trabajados, faltas, retardos y horas.
+// ── Días laborados y Registro de entradas y salidas ──────────────────────────
+// Dos pestañas separadas que usan el mismo cálculo del servidor:
+// · Días laborados: solo lo que dice el horario guardado (no importa si marcó).
+// · Registro de entradas y salidas: lo que marcó cada quien (control interno).
 const ESTADO_LAB = {
-  laboro: ['Trabajó', 'ok'], retardo: ['Retardo', 'warn'], extra: ['Vino sin turno', 'ok'], falta: ['No marcó', 'mal'], pendiente: ['Aún no', 'neutro'],
-  segun_horario: ['Según horario', 'neutro'], descanso: ['Descanso', 'neutro'], permiso: ['Permiso', 'neutro'], no_toca: ['/', 'neutro'], sin_horario: ['—', 'neutro'],
+  laboro: ['Trabajó', 'ok'], retardo: ['Llegó tarde', 'warn'], extra: ['Vino sin turno', 'ok'], falta: ['No marcó', 'mal'], falto: ['Faltó', 'mal'], pendiente: ['Aún no', 'neutro'],
+  descanso: ['Descanso', 'neutro'], permiso: ['Permiso', 'neutro'], no_toca: ['/', 'neutro'], sin_horario: ['—', 'neutro'],
 }
 const primeroDeMes = (f) => `${f.slice(0, 7)}-01`
 const finDeMes = (f) => { const [a, m] = f.split('-').map(Number); return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10) }
 const hora12 = (h) => { if (!h) return ''; const [a, b] = h.split(':').map(Number); return `${a % 12 || 12}:${String(b).padStart(2, '0')} ${a < 12 ? 'am' : 'pm'}` }
 
-function Laborados() {
+// Los filtros se guardan en este navegador (cada pestaña los suyos): al volver a entrar quedan como los dejaste.
+const LAB_LLAVES = { horario: 'rrm_dias_horario_filtros', marcas: 'rrm_laborados_filtros' }
+const LAB_INICIAL = { periodo: 'mes', desde: '', hasta: '', turno: 'todos', noMarco: true }
+function leerFiltrosLab(llave) {
+  try {
+    const g = JSON.parse(localStorage.getItem(llave) || 'null')
+    if (g && typeof g === 'object') return { ...LAB_INICIAL, ...g }
+  } catch { /* sin almacenamiento: se usan los de siempre */ }
+  return LAB_INICIAL
+}
+
+function Laborados({ modo = 'horario' }) {
+  const porHorario = modo === 'horario'
+  const llave = LAB_LLAVES[modo]
   const hoy = fechaLocal()
-  const [desde, setDesde] = useState(primeroDeMes(hoy))
-  const [hasta, setHasta] = useState(hoy)
+  const [fil, setFil] = useState(() => leerFiltrosLab(llave))
+  const [buscar, setBuscar] = useState('')
   const [datos, setDatos] = useState(null)
   const [error, setError] = useState('')
   const [abierta, setAbierta] = useState(null)
+  const cambiar = (c) => setFil(f => ({ ...f, ...c }))
+  useEffect(() => { try { localStorage.setItem(llave, JSON.stringify(fil)) } catch { /* nada */ } }, [fil, llave])
+
+  const mesPasado = moverFecha(primeroDeMes(hoy), -1)
+  const atajos = {
+    semana: ['Esta semana', lunesDe(hoy), hoy],
+    semana_pasada: ['Semana pasada', moverFecha(lunesDe(hoy), -7), moverFecha(lunesDe(hoy), -1)],
+    mes: ['Este mes', primeroDeMes(hoy), hoy],
+    mes_pasado: ['Mes pasado', primeroDeMes(mesPasado), finDeMes(mesPasado)],
+  }
+  // Un atajo se recalcula cada vez ("Este mes" siempre es el mes actual); las fechas a mano se quedan fijas.
+  const [desde, hasta] = atajos[fil.periodo] ? atajos[fil.periodo].slice(1) : [fil.desde || primeroDeMes(hoy), fil.hasta || hoy]
+  const ponerFecha = (campo, v) => { if (v) cambiar({ periodo: 'fechas', desde, hasta, [campo]: v }) }
+
   useEffect(() => {
     setDatos(null); setError('')
     pedir(`/api/gestion/asistencia/laborados?desde=${desde}&hasta=${hasta}`).then(setDatos).catch(e => setError(e.message))
   }, [desde, hasta])
 
-  const mesPasado = moverFecha(primeroDeMes(hoy), -1)
-  const atajos = [
-    ['Esta semana', lunesDe(hoy), hoy],
-    ['Semana pasada', moverFecha(lunesDe(hoy), -7), moverFecha(lunesDe(hoy), -1)],
-    ['Este mes', primeroDeMes(hoy), hoy],
-    ['Mes pasado', primeroDeMes(mesPasado), finDeMes(mesPasado)],
-  ]
-  const filas = (datos?.filas || []).filter(f => f.programados || f.laborados || f.activo)
+  const q = norm(buscar)
+  const filas = (datos?.filas || [])
+    .filter(f => (porHorario ? (f.programados || f.descansos || f.activo) : f.vinculado && (f.programados || f.laborados || f.activo)))
+    .filter(f => (fil.turno === 'todos' || f.seccion === fil.turno) && (!q || norm(f.nombre).includes(q)))
+  const sinCuenta = porHorario ? 0 : (datos?.filas || []).filter(f => !f.vinculado && f.activo).length
+  const columnas = porHorario ? 5 : (fil.noMarco ? 6 : 5)
 
   function csv() {
-    const enc = ['Nombre', 'Puesto', 'Días programados', 'Días laborados', 'Faltas (no marcó)', 'Retardos', 'Vino sin turno', 'Descansos', 'Horas programadas', 'Horas trabajadas', 'Cuenta']
-    const lineas = filas.map(f => [f.nombre, f.puesto || '', f.programados, f.laborados, f.faltas, f.retardos, f.extra, f.descansos, f.horas_programadas, f.horas, f.vinculado ? 'Marca entradas' : 'Sin cuenta (según horario)'])
+    const enc = porHorario
+      ? ['Nombre', 'Puesto', 'Días trabajados (horario)', 'Faltó', 'Descansos', 'Horas (horario)']
+      : ['Nombre', 'Puesto', 'Turnos en el horario', 'Días que marcó', fil.noMarco && 'No marcó', 'Llegó tarde', 'Horas marcadas'].filter(Boolean)
+    const lineas = filas.map(f => (porHorario
+      ? [f.nombre, f.puesto || '', f.programados, f.falto || 0, f.descansos, f.horas_programadas]
+      : [f.nombre, f.puesto || '', f.programados, f.laborados, ...(fil.noMarco ? [f.faltas] : []), f.retardos, f.horas]))
     const texto = [enc, ...lineas].map(l => l.map(x => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n')
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob(['\ufeff' + texto], { type: 'text/csv;charset=utf-8' }))
-    a.download = `dias_laborados_${desde}_a_${hasta}.csv`; a.click(); URL.revokeObjectURL(a.href)
+    a.href = URL.createObjectURL(new Blob(['﻿' + texto], { type: 'text/csv;charset=utf-8' }))
+    a.download = `${porHorario ? 'dias_laborados' : 'entradas_y_salidas'}_${desde}_a_${hasta}.csv`; a.click(); URL.revokeObjectURL(a.href)
   }
 
   return (
     <div className="pe-lab">
       <div className="ac-panel pe-lab-filtro">
-        <label className="md-campo"><span>Desde</span><input className="md-input" type="date" value={desde} max={hasta} onChange={e => e.target.value && setDesde(e.target.value)} /></label>
-        <label className="md-campo"><span>Hasta</span><input className="md-input" type="date" value={hasta} min={desde} onChange={e => e.target.value && setHasta(e.target.value)} /></label>
         <div className="pe-pinceles-btns">
-          {atajos.map(([l, d, h]) => <button key={l} className={`rd-hora${desde === d && hasta === h ? ' activo' : ''}`} onClick={() => { setDesde(d); setHasta(h) }}>{l}</button>)}
+          {Object.entries(atajos).map(([k, [l]]) => <button key={k} className={`rd-hora${fil.periodo === k ? ' activo' : ''}`} onClick={() => cambiar({ periodo: k })}>{l}</button>)}
+          <span className="pe-lab-fechas">
+            <input className="md-input" type="date" value={desde} max={hasta} onChange={e => ponerFecha('desde', e.target.value)} aria-label="Desde" />
+            <span>a</span>
+            <input className="md-input" type="date" value={hasta} min={desde} onChange={e => ponerFecha('hasta', e.target.value)} aria-label="Hasta" />
+          </span>
         </div>
-        <button className="rl-btn pe-lab-csv" onClick={csv} disabled={!filas.length}><Download /> Descargar (Excel)</button>
+        <div className="pe-lab-fila2">
+          <label className="pe-lab-buscar"><Search /><input placeholder="Buscar persona" value={buscar} onChange={e => setBuscar(e.target.value)} /></label>
+          <div className="pe-lab-seg">
+            {[['todos', 'Todos'], ['diurno', 'Diurno'], ['nocturno', 'Nocturno']].map(([k, l]) => <button key={k} className={fil.turno === k ? 'on' : ''} onClick={() => cambiar({ turno: k })}>{l}</button>)}
+          </div>
+          {!porHorario && <label className="pe-lab-check"><input type="checkbox" checked={fil.noMarco} onChange={e => cambiar({ noMarco: e.target.checked })} /> Mostrar "No marcó"</label>}
+          <button className="rl-btn pe-lab-csv" onClick={csv} disabled={!filas.length}><Download /> Excel</button>
+        </div>
       </div>
-      <p className="ac-ayuda">Se compara el <b>horario guardado</b> con las <b>entradas y salidas</b>. "No marcó" = tenía turno y no marcó su entrada. Quien no tiene cuenta no puede marcar: sus días se cuentan según el horario. Toca a una persona para ver día por día.</p>
+
       {error && <div className="rl-error">{error}</div>}
-      {!datos ? (!error && <div className="ac-cargando"><Loader2 className="cd-spin" /> Cargando…</div>) : !filas.length ? <p className="ac-vacio">No hay horario ni entradas en estas fechas.</p> : (
+      {!datos ? (!error && <div className="ac-cargando"><Loader2 className="cd-spin" /> Cargando…</div>)
+        : !filas.length ? <p className="ac-vacio">{porHorario ? 'No hay horario guardado en estas fechas.' : 'Nadie marcó entrada en estas fechas.'}</p> : (
         <div className="pe-tabla-wrap">
           <table className="pe-tabla pe-lab-tabla">
-            <thead><tr><th className="pe-th-nombre">Nombre</th><th>Programados</th><th>Laborados</th><th>No marcó</th><th>Retardos</th><th>Descansos</th><th>Horas</th></tr></thead>
+            <thead><tr>
+              <th className="pe-th-nombre">Persona</th>
+              {porHorario
+                ? <><th>Días trabajados</th><th>Faltó</th><th>Descansos</th><th>Horas</th></>
+                : <><th>En el horario</th><th>Marcó</th>{fil.noMarco && <th>No marcó</th>}<th>Llegó tarde</th><th>Horas</th></>}
+            </tr></thead>
             <tbody>
               {filas.map(f => (<Fragment key={f.personal_id}>
                 <tr className={`pe-lab-fila${abierta === f.personal_id ? ' abierta' : ''}`} onClick={() => setAbierta(a => (a === f.personal_id ? null : f.personal_id))}>
                   <th className="pe-nombre" scope="row">
                     <span className="pe-lab-nom">{abierta === f.personal_id ? <ChevronUp /> : <ChevronDown />} {f.nombre}{!f.activo && <em> (baja)</em>}</span>
-                    <span>{[f.puesto, !f.vinculado && 'sin cuenta · según horario'].filter(Boolean).join(' · ')}</span>
+                    {f.puesto && <span>{f.puesto}</span>}
                   </th>
-                  <td>{f.programados}</td>
-                  <td><b>{f.laborados}</b>{f.extra ? <span className="pe-lab-extra">+{f.extra} sin turno</span> : null}</td>
-                  <td className={f.faltas ? 'pe-lab-mal' : ''}>{f.vinculado ? f.faltas : '—'}</td>
-                  <td className={f.retardos ? 'pe-lab-warn' : ''}>{f.vinculado ? f.retardos : '—'}</td>
-                  <td>{f.descansos}</td>
-                  <td>{f.horas} h<span className="ac-sutil"> de {f.horas_programadas}</span></td>
+                  {porHorario ? (<>
+                    <td><b className="pe-lab-num">{f.programados}</b> {f.programados === 1 ? 'día' : 'días'}</td>
+                    <td className={f.falto ? 'pe-lab-mal' : 'ac-sutil'}>{f.falto || 0}</td>
+                    <td className="ac-sutil">{f.descansos}</td>
+                    <td>{f.horas_programadas} h</td>
+                  </>) : (<>
+                    <td className="ac-sutil">{f.programados} {f.programados === 1 ? 'turno' : 'turnos'}</td>
+                    <td><b className="pe-lab-num">{f.laborados}</b> {f.laborados === 1 ? 'día' : 'días'}</td>
+                    {fil.noMarco && <td className={f.faltas ? 'pe-lab-mal' : 'ac-sutil'}>{f.faltas}</td>}
+                    <td className={f.retardos ? 'pe-lab-warn' : 'ac-sutil'}>{f.retardos}</td>
+                    <td>{f.horas} h</td>
+                  </>)}
                 </tr>
                 {abierta === f.personal_id && (
-                  <tr key={`d${f.personal_id}`} className="pe-lab-detalle"><td colSpan={7}>
+                  <tr className="pe-lab-detalle"><td colSpan={columnas}>
                     <div className="pe-lab-dias">
-                      {f.dias.filter(d => d.estado !== 'sin_horario' || d.entrada).map(d => {
-                        const [txt, cls] = ESTADO_LAB[d.estado] || ['', 'neutro']
-                        return (
-                          <div key={d.fecha} className={`pe-lab-dia ${cls}`}>
+                      {porHorario
+                        ? f.dias.filter(d => d.turno).map(d => (
+                          <div key={d.fecha} className={`pe-lab-dia ${d.estado === 'falto' ? 'mal' : d.turno === 'D' || ['descanso', 'permiso'].includes(d.estado) ? 'neutro' : 'ok'}`}>
                             <span className="pe-lab-fecha">{fechaCorta(d.fecha).replace(/ \d{4}$/, '')}</span>
-                            <span className="pe-lab-turno">{d.turno || '/'}</span>
-                            <span className="pe-lab-est">{txt}{d.estado === 'retardo' ? ` · ${d.retardo_min} min` : ''}</span>
-                            {d.entrada && <span className="pe-lab-horas">{hora12(d.entrada)} – {d.salida ? hora12(d.salida) : '¿?'}{d.horas != null ? ` · ${d.horas} h` : ''}{d.manual ? ' · a mano' : ''}</span>}
+                            <span className="pe-lab-turno">{d.turno === 'D' ? 'Descanso' : d.estado === 'permiso' ? `${d.turno} · permiso` : d.turno}</span>
+                            {d.estado === 'falto' && <span className="pe-lab-est">Faltó</span>}
                           </div>
-                        )
-                      })}
+                        ))
+                        : f.dias.filter(d => d.estado !== 'sin_horario' || d.entrada).map(d => {
+                          let [txt, cls] = ESTADO_LAB[d.estado] || ['', 'neutro']
+                          if (d.estado === 'falta' && !fil.noMarco) { txt = 'Tenía turno'; cls = 'neutro' }
+                          return (
+                            <div key={d.fecha} className={`pe-lab-dia ${cls}`}>
+                              <span className="pe-lab-fecha">{fechaCorta(d.fecha).replace(/ \d{4}$/, '')}</span>
+                              <span className="pe-lab-turno">Horario: {d.turno || '/'}</span>
+                              <span className="pe-lab-est">{txt}{d.estado === 'retardo' ? ` (${d.retardo_min} min)` : ''}</span>
+                              <span className="pe-lab-horas">{d.entrada ? `Marcó: ${hora12(d.entrada)} – ${d.salida ? hora12(d.salida) : '¿?'}` : 'Marcó: —'}</span>
+                            </div>
+                          )
+                        })}
                     </div>
                   </td></tr>
                 )}
@@ -847,6 +961,8 @@ function Laborados() {
           </table>
         </div>
       )}
+      {porHorario && datos && <p className="ac-ayuda">Se cuenta solo lo que está en el <b>horario guardado</b>, aunque la persona no haya marcado. Lo que marcan está en la pestaña Registro de entradas y salidas.</p>}
+      {datos && sinCuenta > 0 && <p className="ac-ayuda">{sinCuenta === 1 ? '1 persona no tiene cuenta y no sale aquí' : `${sinCuenta} personas no tienen cuenta y no salen aquí`}: no pueden marcar. Para que salgan, vincula su cuenta en la pestaña Perfiles.</p>}
     </div>
   )
 }
@@ -874,6 +990,34 @@ export function ConfigNomina() {
       </label>
       {ok && <span className="rd-estado ok"><Check /> Guardado</span>}
       {error && <div className="rl-error">{error}</div>}
+      <DatosPatron cfg={cfg} onGuardado={setCfg} />
     </section>
+  )
+}
+
+/** Nombre y RFC que salen arriba en los recibos de pago. */
+function DatosPatron({ cfg, onGuardado }) {
+  const [nombre, setNombre] = useState(cfg.patron_nombre || '')
+  const [rfc, setRfc] = useState(cfg.patron_rfc || '')
+  const [estado, setEstado] = useState('')
+  const cambio = nombre.trim() !== (cfg.patron_nombre || '') || rfc.trim().toUpperCase() !== (cfg.patron_rfc || '')
+  async function guardar() {
+    setEstado('guardando')
+    try { onGuardado(await enviar(`${API}/config`, 'PUT', { patron_nombre: nombre, patron_rfc: rfc })); setEstado('ok') } catch (e) { setEstado(e.message) }
+  }
+  return (
+    <div className="pe-patron">
+      <strong>Datos para los recibos de pago</strong>
+      <span className="ac-sutil">Salen arriba en cada recibo (Horario semanal → Recibos).</span>
+      <label className="ac-campo"><span className="ac-campo-titulo">Nombre del patrón</span>
+        <input className="md-input" value={nombre} maxLength={120} onChange={e => { setNombre(e.target.value); setEstado('') }} /></label>
+      <label className="ac-campo"><span className="ac-campo-titulo">RFC</span>
+        <input className="md-input" value={rfc} maxLength={20} onChange={e => { setRfc(e.target.value.toUpperCase()); setEstado('') }} /></label>
+      <div className="pe-patron-pie">
+        <button className="rl-btn rl-btn-primary" onClick={guardar} disabled={!cambio || estado === 'guardando'}>{estado === 'guardando' ? <Loader2 className="cd-spin" /> : <Check />} Guardar</button>
+        {estado === 'ok' && <span className="rd-estado ok"><Check /> Guardado</span>}
+        {estado && estado !== 'ok' && estado !== 'guardando' && <span className="rl-error">{estado}</span>}
+      </div>
+    </div>
   )
 }

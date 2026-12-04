@@ -399,4 +399,81 @@ router.post('/rutinas/copiar', requierePermiso('actividades', 'editar'), (req, r
   } catch (err) { enviarError(res, err, 'No se pudieron copiar las actividades.') }
 });
 
+// ── Cambiar días sin tocar el pasado (lo usa "Pasar a otra persona") ──
+const TODOS_DIAS = [0, 1, 2, 3, 4, 5, 6];
+const diasDeRutina = (r) => (r.repeticion === 'diaria' ? TODOS_DIAS : json(r.dias_semana));
+const repDe = (ds) => (ds.length === 7 ? ['diaria', '[]'] : ['semana', JSON.stringify([...ds].sort((x, y) => x - y))]);
+const insRutina = () => db.prepare(`
+  INSERT INTO act_rutinas (titulo, detalle, asignado_tipo, usuario_id, rol, turno, hora, repeticion, dias_semana, fecha, fecha_inicio, creado_por, creado_por_nombre)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
+/** Deja la rutina con esos días. Si ya estaba vigente se cierra (baja_en) y sigue una nueva, para no cambiar días pasados. */
+function cambiarDias(r, nuevos, usuario) {
+  const hoy = L.hoyMexico();
+  const desde = db.prepare('SELECT 1 FROM act_hechas WHERE rutina_id = ? AND fecha = ?').get([r.id, hoy]) ? L.sumarDias(hoy, 1) : hoy;
+  if (!nuevos.length) {
+    db.prepare("UPDATE act_rutinas SET baja_en = ?, actualizado_en = datetime('now') WHERE id = ?").run([desde, r.id]);
+    return;
+  }
+  const [rep, ds] = repDe(nuevos);
+  if (r.fecha_inicio >= desde) {
+    db.prepare("UPDATE act_rutinas SET repeticion = ?, dias_semana = ?, actualizado_en = datetime('now') WHERE id = ?").run([rep, ds, r.id]);
+    return;
+  }
+  db.prepare("UPDATE act_rutinas SET baja_en = ?, actualizado_en = datetime('now') WHERE id = ?").run([desde, r.id]);
+  insRutina().run([r.titulo, r.detalle, r.asignado_tipo, r.usuario_id, r.rol, r.turno, r.hora, rep, ds, null, desde, usuario.id, usuario.nombre || '']);
+}
+const filtroDestino = (d) => (d.asignado_tipo === 'rol' ? ['rol = ?', d.rol] : ['usuario_id = ?', d.usuario_id]);
+/** Da esos días de la actividad a `destino` (si ya la tiene con el mismo nombre, turno y hora, se le suman). */
+function darDias(base, destino, dias, usuario) {
+  const hoy = L.hoyMexico();
+  const [col, val] = filtroDestino(destino);
+  const igual = db.prepare(`SELECT * FROM act_rutinas WHERE asignado_tipo = ? AND ${col} AND (baja_en IS NULL OR baja_en > ?) AND repeticion != 'una_vez'`)
+    .all([destino.asignado_tipo, val, hoy])
+    .find(x => L.normalizar(x.titulo) === L.normalizar(base.titulo) && (x.turno || null) === (base.turno || null) && (x.hora || '') === (base.hora || ''));
+  if (igual) {
+    const union = [...new Set([...diasDeRutina(igual), ...dias])];
+    if (union.length !== diasDeRutina(igual).length) cambiarDias(igual, union, usuario);
+    return;
+  }
+  const [rep, ds] = repDe(dias);
+  insRutina().run([base.titulo, base.detalle || '', destino.asignado_tipo, destino.usuario_id, destino.rol, base.turno || null, base.hora || '', rep, ds, null, hoy, usuario.id, usuario.nombre || '']);
+}
+const transaccion = (fn) => { db.exec('BEGIN'); try { const r = fn(); db.exec('COMMIT'); return r } catch (e) { db.exec('ROLLBACK'); throw e } };
+
+// POST /api/gestion/actividades/rutinas/pasar  { ids: [..], a: {tipo, id}, dias: [0..6] }
+// Esos días las actividades le tocan a quien se elija y dejan de tocarle a quien las tenía; los demás días se quedan igual.
+router.post('/rutinas/pasar', requierePermiso('actividades', 'editar'), (req, res) => {
+  const b = req.body || {};
+  try {
+    const dias = diasValidos(b.dias);
+    if (!dias.length) throw L.errorUsuario('Elige al menos un día.');
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Boolean).slice(0, 300);
+    if (!ids.length) throw L.errorUsuario('Elige al menos una actividad.');
+    const destino = leerRutina({ asignado_tipo: b.a?.tipo, usuario_id: b.a?.id, rol: b.a?.id, repeticion: 'diaria' });
+    const hoy = L.hoyMexico();
+    const mismo = (r) => r.asignado_tipo === destino.asignado_tipo && (destino.asignado_tipo === 'rol' ? r.rol === destino.rol : r.usuario_id === destino.usuario_id);
+    const out = transaccion(() => {
+      let pasadas = 0, omitidas = 0;
+      for (const id of ids) {
+        const r = db.prepare('SELECT * FROM act_rutinas WHERE id = ? AND (baja_en IS NULL OR baja_en > ?)').get([id, hoy]);
+        if (!r || mismo(r)) { omitidas++; continue }
+        if (r.repeticion === 'una_vez') {
+          if (r.fecha < hoy || !dias.includes(L.diaSemana(r.fecha))) { omitidas++; continue }
+          db.prepare("UPDATE act_rutinas SET asignado_tipo = ?, usuario_id = ?, rol = ?, actualizado_en = datetime('now') WHERE id = ?")
+            .run([destino.asignado_tipo, destino.usuario_id, destino.rol, r.id]);
+          pasadas++; continue;
+        }
+        darDias(r, destino, dias, req.usuario);
+        const antes = diasDeRutina(r);
+        const quedan = antes.filter(d => !dias.includes(d));
+        if (quedan.length !== antes.length) cambiarDias(r, quedan, req.usuario);
+        pasadas++;
+      }
+      return { pasadas, omitidas };
+    });
+    res.json(out);
+  } catch (err) { enviarError(res, err, 'No se pudieron pasar las actividades.') }
+});
+
 module.exports = router;

@@ -311,7 +311,7 @@ router.get('/laborados', requierePermiso('asistencia', 'ver'), (req, res) => {
     const r1 = (x) => Math.round(x * 10) / 10;
     const filas = personas.map(p => {
       const vinculado = !!p.usuario_id;
-      const tot = { programados: 0, laborados: 0, faltas: 0, retardos: 0, descansos: 0, extra: 0, horas_programadas: 0, horas: 0, sin_salida: 0 };
+      const tot = { programados: 0, laborados: 0, faltas: 0, falto: 0, retardos: 0, descansos: 0, extra: 0, horas_programadas: 0, horas: 0, sin_salida: 0 };
       const dias = [];
       for (const f of fechas) {
         const t = turnoDePersonal(p.id, f);
@@ -333,6 +333,7 @@ router.get('/laborados', requierePermiso('asistencia', 'ver'), (req, res) => {
           else if (f < a.fecha || (f === a.fecha && termino)) { tot.faltas++; estado = 'falta' }
           else estado = 'pendiente';
         } else if (t?.tipo === 'descanso') { tot.descansos++; estado = 'descanso' }
+        else if (t?.ausencia === 'falta') { tot.falto++; estado = 'falto' }   // "Faltó" puesto en el horario
         else if (t?.ausencia) estado = 'permiso';
         else estado = t ? 'no_toca' : 'sin_horario';
         if (programado) { tot.programados++; tot.horas_programadas += t.horas || 0 }

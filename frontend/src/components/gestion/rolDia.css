@@ -115,3 +115,10 @@
   .rd-acciones { width: 100%; }
   .rd-acciones .rl-btn { flex: 1; justify-content: center; }
 }
+
+/* Cambiar quién hace una columna */
+.rd-col-cambiar { padding: 4px 6px; margin: -4px 0 0 -6px; border: 1px solid transparent; border-radius: var(--r); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rd-col-cambiar:hover { border-color: var(--line-h); background: var(--subtle); }
+.rd-col-cambiar u { text-decoration: none; color: var(--rose-600); }
+.rd-col-cambiar-ico { width: 15px; height: 15px; vertical-align: -1px; color: var(--ink-3); }
+.rd-col-cambiar:hover .rd-col-cambiar-ico { color: var(--rose-600); }

@@ -5,7 +5,7 @@ import { fechaLocal } from './signosVitales'
 import { DiaBarra } from './Banos'
 import {
   Plus, X, Copy, Bath, Highlighter, Loader2, Check, MessageCircle, Pencil, CalendarDays, Search, ListChecks, UserPlus,
-  ChevronLeft, ChevronRight, CircleAlert,
+  ChevronLeft, ChevronRight, CircleAlert, ArrowRightLeft,
 } from 'lucide-react'
 
 // Rol del día: la misma hoja que se hacía en Word (una columna por persona: horario, residentes y tareas),
@@ -27,6 +27,7 @@ export default function RolDia() {
   const [menu, setMenu] = useState(null)         // { tipo:'res'|'tarea', valor, x, y }
   const [copiarDe, setCopiarDe] = useState(false)
   const [agregar, setAgregar] = useState(false)
+  const [cambiarDe, setCambiarDe] = useState(null)   // índice de la columna a la que se le cambia la persona
 
   const colsRef = useRef(cols); colsRef.current = cols
   const version = useRef(0)
@@ -140,6 +141,23 @@ export default function RolDia() {
     } catch (e) { setError(e.message) }
   }
   const agregarCol = (col) => { cambiar(c => [...c, { horario: '', residentes: [], tareas: [], ...col }]); setAgregar(false) }
+  // Otra persona hace lo de esta columna (mismos residentes y tareas). Si esa persona ya tenía columna, se intercambian.
+  const mismaPersona = (a, b) => (a.usuario_id || b.usuario_id ? a.usuario_id === b.usuario_id : norm(a.nombre) === norm(b.nombre))
+  const cambiarPersona = (i, p) => {
+    const quien = { usuario_id: p.usuario_id || null, nombre: p.usuario_id ? '' : p.nombre }
+    cambiar(c => {
+      const j = c.findIndex(x => mismaPersona(x, quien))
+      if (j === i) return c
+      if (j >= 0) c[j] = { ...c[j], usuario_id: c[i].usuario_id || null, nombre: c[i].nombre || '' }
+      c[i] = { ...c[i], ...quien }
+      return c
+    })
+    const antes = nombreCol(colsRef.current[i])
+    const otra = colsRef.current.findIndex(x => mismaPersona(x, quien))
+    const nuevo = p.usuario_id ? porUsuario[p.usuario_id]?.nombre : p.nombre
+    setAviso(otra >= 0 && otra !== i ? `Se intercambiaron: ${primerNombre(nuevo)} hace lo de ${primerNombre(antes)} y ${primerNombre(antes)} lo de ${primerNombre(nuevo)}.` : `Ahora ${primerNombre(nuevo)} hace lo que tenía ${primerNombre(antes)}.`)
+    setCambiarDe(null)
+  }
 
   async function copiar(de) {
     setError(''); setCopiarDe(false)
@@ -255,7 +273,7 @@ export default function RolDia() {
             <Columna key={c.usuario_id ? `u${c.usuario_id}` : `n${i}${c.nombre}`} c={c} i={i} total={cols.length} nombre={nombreCol(c)}
               puesto={c.usuario_id ? porUsuario[c.usuario_id]?.rol_label : 'Sin cuenta en el sistema'}
               horarios={datos.base.horarios} tareasBase={datos.base.tareas} porResidente={porResidente} hechas={hechas} zona={zona(i)}
-              arrastrar={arrastrar} abrirMenu={abrirMenu} editarCol={editarCol} quitarCol={quitarCol} moverCol={moverCol}
+              arrastrar={arrastrar} abrirMenu={abrirMenu} editarCol={editarCol} quitarCol={quitarCol} moverCol={moverCol} onCambiarPersona={() => setCambiarDe(i)}
               ponerResidente={ponerResidente} ponerTarea={ponerTarea} agregarTareas={agregarTareas} resaltar={resaltar}
               faltanRes={faltanRes} asignados={asignados} nombreDe={(j) => primerNombre(nombreCol(cols[j]))} />
           ))}
@@ -267,11 +285,16 @@ export default function RolDia() {
         onElegir={(i) => { menu.tipo === 'res' ? ponerResidente(menu.valor, i) : ponerTarea(menu.valor, i); setMenu(null) }} />}
       {copiarDe && <DialogoCopiar fecha={fecha} anterior={datos.anterior} hayRol={cols.length > 0} onCerrar={() => setCopiarDe(false)} onCopiar={copiar} />}
       {agregar && <DialogoPersona personal={personal.filter(p => !usados.has(p.id))} onCerrar={() => setAgregar(false)} onAgregar={agregarCol} />}
+      {cambiarDe != null && cols[cambiarDe] && (
+        <DialogoPersona personal={personal.filter(p => p.id !== cols[cambiarDe].usuario_id)} enRol={usados}
+          titulo={`¿Quién hace lo de ${primerNombre(nombreCol(cols[cambiarDe]))}?`} sub="Se queda con sus mismos residentes y tareas"
+          onCerrar={() => setCambiarDe(null)} onAgregar={(p) => cambiarPersona(cambiarDe, p)} />
+      )}
     </div>
   )
 }
 
-function Columna({ c, i, total, nombre, puesto, horarios, tareasBase, porResidente, hechas, zona, arrastrar, abrirMenu, editarCol, quitarCol, moverCol,
+function Columna({ c, i, total, nombre, puesto, horarios, tareasBase, porResidente, hechas, zona, arrastrar, abrirMenu, editarCol, quitarCol, moverCol, onCambiarPersona,
   ponerResidente, ponerTarea, agregarTareas, resaltar, faltanRes, asignados, nombreDe }) {
   const [texto, setTexto] = useState('')
   const [elegirRes, setElegirRes] = useState(false)
@@ -283,7 +306,9 @@ function Columna({ c, i, total, nombre, puesto, horarios, tareasBase, porResiden
   return (
     <div className="rd-col" {...zona}>
       <div className="rd-col-head">
-        <div className="rd-col-nombre"><strong>{nombre}</strong><span>{puesto}</span></div>
+        <button className="rd-col-nombre rd-col-cambiar" onClick={onCambiarPersona} title="Cambiar quién hace esta columna">
+          <strong>{nombre} <ArrowRightLeft className="rd-col-cambiar-ico" /></strong><span>{puesto} · <u>Cambiar persona</u></span>
+        </button>
         <div className="rd-col-btns">
           <button className="rl-icon-btn" onClick={() => moverCol(i, -1)} disabled={i === 0} aria-label="Mover a la izquierda"><ChevronLeft /></button>
           <button className="rl-icon-btn" onClick={() => moverCol(i, 1)} disabled={i === total - 1} aria-label="Mover a la derecha"><ChevronRight /></button>
@@ -454,17 +479,17 @@ export function ListaBase() {
   )
 }
 
-function DialogoPersona({ personal, onCerrar, onAgregar }) {
+function DialogoPersona({ personal, onCerrar, onAgregar, titulo = 'Agregar persona al rol', sub = 'Quien trabaja este día', enRol }) {
   const [otro, setOtro] = useState('')
   const [q, setQ] = useState('')
   const lista = personal.filter(p => !q || norm(p.nombre).includes(norm(q)))
   return (
-    <Dialogo titulo="Agregar persona al rol" sub="Quien trabaja este día" onCerrar={onCerrar}
+    <Dialogo titulo={titulo} sub={sub} onCerrar={onCerrar}
       pie={<button className="rl-btn" onClick={onCerrar}>Cerrar</button>}>
       {personal.length > 6 && <div className="ac-buscar rd-buscar-dlg"><Search /><input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar" /></div>}
       <div className="rd-elegir-lista grande">
-        {lista.map(p => <button key={p.id} onClick={() => onAgregar({ usuario_id: p.id })}>{p.nombre}<em>{p.rol_label}</em></button>)}
-        {!personal.length && <p className="ac-vacio">Todo el personal con cuenta ya está en el rol.</p>}
+        {lista.map(p => <button key={p.id} onClick={() => onAgregar({ usuario_id: p.id })}>{p.nombre}<em>{enRol?.has(p.id) ? 'Ya está en el rol · se intercambian' : p.rol_label}</em></button>)}
+        {!personal.length && <p className="ac-vacio">{enRol ? 'No hay más personal con cuenta.' : 'Todo el personal con cuenta ya está en el rol.'}</p>}
       </div>
       <label className="md-campo"><span>¿No tiene cuenta en el sistema? Escribe su nombre</span>
         <div className="rd-otro">

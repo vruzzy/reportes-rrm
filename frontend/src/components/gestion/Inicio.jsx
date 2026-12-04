@@ -191,7 +191,7 @@ export default function Inicio({ usuario, permisos, onIr }) {
             <section className="ac-panel">
               <div className="in-sec-head">
                 <h2 className="ac-h2"><Users /> Equipo de hoy</h2>
-                <button className="rl-link in-ver" onClick={() => onIr('actividades', semana.equipo.length ? 'monitoreo' : 'rol')}>{semana.equipo.length ? 'Monitoreo' : 'Armar el rol'} <ArrowRight /></button>
+                <button className="rl-link in-ver" onClick={() => onIr('organizar', semana.equipo.length ? 'monitoreo' : 'rol')}>{semana.equipo.length ? 'Monitoreo' : 'Armar el rol'} <ArrowRight /></button>
               </div>
               {!semana.equipo.length ? <p className="ac-vacio">Todavía no hay rol para hoy.</p> : (
                 <ul className="in-equipo">

@@ -6,14 +6,14 @@ import GestionConfig from './GestionConfig'
 import ControlesDiarios from './ControlesDiarios'
 import ReportesTurno from './ReportesTurno'
 import Medicacion from './Medicacion'
-import Actividades from './Actividades'
+import Actividades, { OrganizarActividades } from './Actividades'
 import Banos from './Banos'
 import Inicio from './Inicio'
 import Personal from './Personal'
 import Asistencia from './Asistencia'
 import CampanaAvisos from './Avisos'
 import {
-  LayoutDashboard, Users, HeartPulse, ClipboardList, History, Pill, Bath, Contact, Building2, Settings,
+  LayoutDashboard, Users, HeartPulse, ClipboardList, History, Pill, Bath, Contact, Building2, Settings, CalendarRange,
   ArrowLeft, LogOut, ListChecks, Menu, PanelLeftClose, PanelLeftOpen, MapPin,
 } from 'lucide-react'
 import './gestion.css'
@@ -48,12 +48,13 @@ const SECCIONES = [
     titulo: 'Centro',
     items: [
       { id: 'personal', label: 'Personal y horarios', icon: I.personal },
+      { id: 'organizar', label: 'Organizar actividades', icon: CalendarRange },
       { id: 'centro',   label: 'Instalaciones', icon: I.centro },
       { id: 'config',   label: 'Configuración', icon: I.config },
     ],
   },
 ]
-const LISTOS = new Set(['listado', 'controles', 'reportes', 'medicacion', 'actividades', 'asistencia', 'banos', 'personal', 'config'])
+const LISTOS = new Set(['listado', 'controles', 'reportes', 'medicacion', 'actividades', 'asistencia', 'banos', 'personal', 'organizar', 'config'])
 const TITULOS = Object.fromEntries(SECCIONES.flatMap(s => s.items.map(i => [i.id, i.label])))
 
 function Icono({ icon: C }) {
@@ -70,7 +71,7 @@ export default function GestionLayout({ usuario, onUsuario, onLogout, onSalir })
   const acciones = usuario?.acciones || {}
   const tiene = (mod, acc) => (acciones[mod] || []).includes(acc)
   // Inicio, Mis actividades y Configuración (Mi cuenta) siempre; lo demás según permisos
-  const permitido = (id) => id === 'inicio' || id === 'config' || id === 'actividades' || id === 'asistencia' || !!permisos[id]
+  const permitido = (id) => id === 'inicio' || id === 'config' || id === 'actividades' || id === 'asistencia' || (id === 'organizar' ? !!permisos.actividades : !!permisos[id])
   const secciones = SECCIONES
     .map(s => ({ ...s, items: s.items.filter(i => permitido(i.id)) }))
     .filter(s => s.items.length)
@@ -186,7 +187,9 @@ export default function GestionLayout({ usuario, onUsuario, onLogout, onSalir })
             : vista === 'medicacion'
             ? <Medicacion puedeEditar={permisos.medicacion === 'editar'} />
             : vista === 'actividades'
-            ? <Actividades usuario={usuario} permisos={permisos} inicial={subVista} />
+            ? <Actividades usuario={usuario} />
+            : vista === 'organizar'
+            ? <OrganizarActividades permisos={permisos} inicial={subVista} />
             : vista === 'asistencia'
             ? <Asistencia permisos={permisos} acciones={acciones} inicial={subVista} />
             : vista === 'personal'

@@ -6,7 +6,6 @@ import { Ubicacion } from './Asistencia'
 import PermisosRoles, { MatrizPermisos } from './PermisosRoles'
 import { Turnos, ConfigNomina } from './Personal'
 import { ListaBase } from './RolDia'
-import { Asignar } from './Actividades'
 import { ProgramaBanos } from './Banos'
 import { ConfigRondas } from './Medicacion'
 import { TiposDocumento } from './ResidentePerfil'
@@ -49,7 +48,6 @@ export default function GestionConfig({ usuario, onUsuario, permisos = {}, accio
       tiene('nomina', 'editar') && { id: 'nomina', label: 'Nómina', desc: 'Qué se paga: horas extra (por ahora desactivadas)', icon: Wallet },
       tiene('nomina', 'editar') && { id: 'turnos', label: 'Turnos', desc: '7 a 7, 7 a 3, NT y descanso; con qué sueldo se paga cada uno', icon: Clock },
       tiene('actividades', 'editar') && { id: 'lista_rol', label: 'Lista del Rol del día', desc: 'Tareas y horarios de siempre', icon: ClipboardList },
-      tiene('actividades', 'editar') && { id: 'fijas', label: 'Actividades fijas', desc: 'Lo que se repite igual cada día o cada semana', icon: ListChecks },
       tiene('banos', 'editar') && { id: 'banos', label: 'Programa de baños', desc: 'Qué días se baña cada residente y quién lo baña', icon: Bath },
       tiene('documentos', 'editar') && { id: 'tipos_doc', label: 'Tipos de documento', desc: 'Cómo se ordenan los documentos del expediente de cada residente', icon: FolderOpen },
       !!permisos.medicacion && { id: 'medicacion', label: 'Rondas de medicación', desc: 'Nombre y horario de cada ronda', icon: Pill },
@@ -99,7 +97,6 @@ export default function GestionConfig({ usuario, onUsuario, permisos = {}, accio
           : seccion === 'turnos' ? <Turnos />
           : seccion === 'nomina' ? <ConfigNomina />
           : seccion === 'lista_rol' ? <ListaBase />
-          : seccion === 'fijas' ? <Asignar />
           : seccion === 'banos' ? <ProgramaBanos puedeEditar />
           : seccion === 'tipos_doc' ? <TiposDocumento />
           : seccion === 'medicacion' ? <RondasMedicacion puedeEditar={tiene('prescripciones', 'editar')} />
