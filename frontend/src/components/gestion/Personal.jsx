@@ -83,6 +83,7 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
   const [copiando, setCopiando] = useState(false)
   const [publicando, setPublicando] = useState(false)
   const [recibos, setRecibos] = useState(false)
+  const [festivo, setFestivo] = useState(null)   // fecha del día festivo que se está editando
 
   const cargar = useCallback(async () => {
     setError('')
@@ -136,6 +137,15 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
       if ((previa?.turno || '/') === pincel && !previa?.ausencia) return
       guardar([{ personal_id: p.id, fecha, turno: pincel, ausencia: '', horas_extra: 0, nota: '', especial_inicio: '', especial_fin: '' }])
     } else setEditando({ persona: p, fecha })
+  }
+
+  async function guardarFestivo(cuerpo) {
+    setFestivo(null); setError('')
+    try {
+      await enviar(`${API}/horario/festivo`, 'PUT', cuerpo)
+      setAviso(cuerpo.quitar ? 'Se quitó el día festivo.' : `Día festivo guardado. Quien trabaje ese día cobra el turno al ${datos.festivo_factor === 3 ? 'triple' : 'doble'}.`)
+      await cargar()
+    } catch (e) { setError(e.message) }
   }
 
   async function copiarSemana() {
@@ -225,11 +235,18 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
             <thead>
               <tr>
                 <th className="pe-th-nombre">Nombre</th>
-                {datos.dias.map((f, i) => (
-                  <th key={f} className={f === datos.hoy ? 'hoy' : ''}>
-                    <span>{DIAS_SEMANA[i].largo}</span><em>{fechaCorta(f).replace(/ \d{4}$/, '')}</em>
-                  </th>
-                ))}
+                {datos.dias.map((f, i) => {
+                  const esFest = f in (datos.festivos || {})
+                  return (
+                    <th key={f} className={[f === datos.hoy && 'hoy', esFest && 'festivo'].filter(Boolean).join(' ')}>
+                      <span>{DIAS_SEMANA[i].largo}</span><em>{fechaCorta(f).replace(/ \d{4}$/, '')}</em>
+                      {esFest && <b className="pe-festivo-tag" title={datos.festivos[f] || 'Día festivo'}>{datos.festivos[f] || 'Festivo'} · {datos.festivo_factor === 3 ? 'triple' : 'doble'}</b>}
+                      {editable && (
+                        <button className="pe-festivo-btn" onClick={() => setFestivo(f)}>{esFest ? 'Cambiar' : '+ Festivo'}</button>
+                      )}
+                    </th>
+                  )
+                })}
                 <th className="pe-th-tot">Semana</th>
               </tr>
             </thead>
@@ -245,7 +262,7 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
                         const c = celdas[`${p.id}|${f}`], t = ts[c?.turno]
                         const cls = claseCelda(c, t)
                         return (
-                          <td key={f} className={f === datos.hoy ? 'hoy' : ''}>
+                          <td key={f} className={[f === datos.hoy && 'hoy', f in (datos.festivos || {}) && 'festivo'].filter(Boolean).join(' ')}>
                             <button className={`pe-celda ${cls}${c?.especial ? ' especial' : ''}${pincel ? ' pintando' : ''}${datos.publicacion && pendientes.has(`${p.id}|${f}`) ? ' pendiente' : ''}`} onClick={() => tocarCelda(p, f)} disabled={!editable}
                               title={[c?.ausencia && datos.ausencias[c.ausencia], c?.nota, c?.actualizado_por_nombre && `Cambió: ${c.actualizado_por_nombre}`].filter(Boolean).join(' · ')}>
                               <b>{c?.turno ? (c.especial?.etiqueta || t?.etiqueta || c.turno) : '/'}</b>
@@ -284,6 +301,7 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
           <span><i className="pe-celda-chip descanso">D</i> Descanso</span>
           <span><i className="pe-celda-chip trabajo especial">7 a 1</i> Horario especial</span>
           <span><i className="pe-celda-chip vacia">/</i> No le toca</span>
+          <span><i className="pe-festivo-tag">Festivo</i> Se paga al {datos.festivo_factor === 3 ? 'triple' : 'doble'} (se cambia en Configuración → Nómina)</span>
         </div>
 
         <button className="in-roadmap-btn" onClick={() => setVerCambios(v => !v)} aria-expanded={verCambios}>
@@ -299,6 +317,10 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
       </>)}
 
       {recibos && <DialogoRecibos lunes={lunes} nomina={nomina} onCerrar={() => setRecibos(false)} />}
+      {festivo && (
+        <DialogoFestivo fecha={festivo} nombre={datos.festivos?.[festivo]} existe={festivo in (datos.festivos || {})} factor={datos.festivo_factor}
+          onCerrar={() => setFestivo(null)} onGuardar={guardarFestivo} />
+      )}
       {editando && (
         <DialogoCelda persona={editando.persona} fecha={editando.fecha} celda={celdas[`${editando.persona.id}|${editando.fecha}`]} turnos={activos} ts={ts}
           onCerrar={() => setEditando(null)}
@@ -399,6 +421,29 @@ function DialogoRecibos({ lunes, nomina, onCerrar }) {
 }
 
 // ── Nómina ───────────────────────────────────────────────────────────────────
+const FESTIVOS_COMUNES = ['Año Nuevo', 'Día de la Constitución', 'Natalicio de Benito Juárez', 'Día del Trabajo', 'Día de la Independencia', 'Revolución Mexicana', 'Navidad']
+
+/** Marcar, renombrar o quitar un día festivo. */
+function DialogoFestivo({ fecha, nombre = '', existe, factor, onCerrar, onGuardar }) {
+  const [txt, setTxt] = useState(nombre)
+  const veces = factor === 3 ? 'triple' : 'doble'
+  return (
+    <Dialogo titulo={existe ? 'Día festivo' : 'Marcar día festivo'} sub={fechaLarga(fecha)} onCerrar={onCerrar}
+      pie={<>
+        {existe && <button className="rl-btn" onClick={() => onGuardar({ fecha, quitar: true })}><X /> Quitar festivo</button>}
+        <button className="rl-btn" onClick={onCerrar}>Cancelar</button>
+        <button className="rl-btn rl-btn-primary" onClick={() => onGuardar({ fecha, nombre: txt })}><Check /> Guardar</button>
+      </>}>
+      <label className="ac-campo"><span className="ac-campo-titulo">Nombre (opcional)</span>
+        <input className="md-input" value={txt} maxLength={60} placeholder="Por ejemplo: Navidad" onChange={e => setTxt(e.target.value)} autoFocus /></label>
+      <div className="pe-festivo-ideas">
+        {FESTIVOS_COMUNES.map(n => <button key={n} type="button" className={`pe-festivo-idea${txt === n ? ' activo' : ''}`} onClick={() => setTxt(n)}>{n}</button>)}
+      </div>
+      <p className="ac-sutil">Quien trabaje este día cobra su turno al <b>{veces}</b>. Se ve en la nómina y en los recibos. Se cambia a doble o triple en Configuración → Nómina.</p>
+    </Dialogo>
+  )
+}
+
 function Nomina({ lunes, setLunes, puedeEditar }) {
   const [datos, setDatos] = useState(null)
   const [historial, setHistorial] = useState([])
@@ -425,9 +470,9 @@ function Nomina({ lunes, setLunes, puedeEditar }) {
   function csv() {
     const ex = datos.horas_extra_activas
     const enc = ['Nombre', 'Puesto', 'Sueldo normal (8 h)', 'Sueldo 12 h', 'Sueldo nocturno', 'Turnos normales', 'Turnos de 12 h', 'Turnos nocturnos', 'Faltas',
-      'Pago por turnos', 'Séptimo día', ...(ex ? ['Horas extra', 'Pago horas extra'] : []), 'Bonos y descuentos', 'Total']
+      'Pago por turnos', 'Festivos trabajados', 'Pago extra por festivos', 'Séptimo día', ...(ex ? ['Horas extra', 'Pago horas extra'] : []), 'Bonos y descuentos', 'Total']
     const filas = datos.filas.map(f => [f.nombre, f.puesto, f.tarifa, f.tarifa_12, f.tarifa_noche, f.por_tipo?.normal.n, f.por_tipo?.doce.n, f.por_tipo?.noche.n, f.ausencias,
-      f.base, f.septimo, ...(ex ? [f.horas_extra, f.monto_extra] : []), f.ajustes.reduce((s, a) => s + a.monto, 0), f.total])
+      f.base, f.festivo?.n || 0, f.festivo?.monto || 0, f.septimo, ...(ex ? [f.horas_extra, f.monto_extra] : []), f.ajustes.reduce((s, a) => s + a.monto, 0), f.total])
     const texto = [enc, ...filas, [], ['Total', ...Array(enc.length - 2).fill(''), datos.total]]
       .map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n')
     const a = document.createElement('a')
@@ -484,11 +529,12 @@ function Nomina({ lunes, setLunes, puedeEditar }) {
                     {f.por_tipo && Object.entries(f.por_tipo).filter(([, v]) => v.n).map(([k, v]) => (
                       <span key={k}>{v.n} × {(datos.pago_como[k] || 'horario especial').toLowerCase()} <em>{dinero(v.monto)}</em></span>
                     ))}
+                    {f.festivo?.n > 0 && <span className="festivo">{f.festivo.n} × festivo al {datos.festivo_factor === 3 ? 'triple' : 'doble'} <em>+{dinero(f.festivo.monto)}</em></span>}
                     {!f.dias_pagados && <span className="pe-sub">—</span>}
                     {f.dias !== f.dias_pagados && <em className="pe-sub">{f.dias - f.dias_pagados} sin pago (prueba)</em>}
                   </td>
                   <td className={f.ausencias ? 'pe-falta' : ''}>{f.ausencias || '—'}</td>
-                  <td>{dinero(f.base)}</td>
+                  <td>{dinero((f.base || 0) + (f.festivo?.monto || 0))}</td>
                   <td>{f.septimo ? dinero(f.septimo) : <em className="pe-sub">{f.dias_pagados >= 6 || !f.dias_pagados ? '—' : `${f.dias_pagados} de 6 días`}</em>}</td>
                   <td className="pe-ajustes">
                     {f.monto_extra > 0 && <span>{f.horas_extra} h extra {dinero(f.monto_extra)}</span>}
@@ -508,7 +554,7 @@ function Nomina({ lunes, setLunes, puedeEditar }) {
         </div>
         <p className="ac-sutil pe-explica">
           Cada turno se paga con el sueldo de la persona para ese tipo: normal (8 h), 12 horas o nocturno. Un horario especial se paga proporcional al normal
-          (por ejemplo, 7 a 1 = 6 h = sueldo normal ÷ 8 × 6). Si trabaja 6 días, su séptimo día (descanso) se paga como un turno normal; con una falta ya no llega a 6.
+          (por ejemplo, 7 a 1 = 6 h = sueldo normal ÷ 8 × 6). Un turno trabajado en día festivo se paga al {datos.festivo_factor === 3 ? 'triple' : 'doble'} (se marca en el Horario semanal). Si trabaja 6 días, su séptimo día (descanso) se paga como un turno normal; con una falta ya no llega a 6.
           {' '}{datos.horas_extra_activas ? 'Las horas extra se pagan a su tarifa de hora extra (si no tiene, sueldo normal ÷ 8). ' : 'Las horas extra no se pagan (se activan en Configuración → Nómina). '}Las faltas y los turnos que no se pagan no cuentan.
         </p>
 
@@ -978,6 +1024,12 @@ export function ConfigNomina() {
     const antes = cfg; setCfg({ ...cfg, horas_extra })
     try { setCfg(await enviar(`${API}/config`, 'PUT', { horas_extra })); setOk(true) } catch (e) { setCfg(antes); setError(e.message) }
   }
+  async function cambiarFestivo(festivo_factor) {
+    if (festivo_factor === cfg.festivo_factor) return
+    setError(''); setOk(false)
+    const antes = cfg; setCfg({ ...cfg, festivo_factor })
+    try { setCfg(await enviar(`${API}/config`, 'PUT', { festivo_factor })); setOk(true) } catch (e) { setCfg(antes); setError(e.message) }
+  }
   if (!cfg) return error ? <div className="rl-error">{error}</div> : <div className="ac-cargando"><Loader2 className="cd-spin" /> Cargando…</div>
   return (
     <section className="ac-panel pe-config-nom">
@@ -988,6 +1040,17 @@ export function ConfigNomina() {
             ? 'Activado: en la nómina se suman las horas extra a la tarifa de hora extra de cada persona (si no tiene, sueldo normal ÷ 8).'
             : 'Desactivado: las horas extra no se pagan ni aparecen en la nómina, el horario ni los perfiles.'}</em></span>
       </label>
+      <div className="pe-factor">
+        <strong>Días festivos</strong>
+        <span className="ac-sutil">Los días festivos se marcan en Horario semanal (en el encabezado de cada día). Quien trabaje ese día cobra su turno:</span>
+        <div className="pe-factor-opc" role="radiogroup" aria-label="Pago de días festivos">
+          {[[2, 'Al doble'], [3, 'Al triple']].map(([v, txt]) => (
+            <button key={v} role="radio" aria-checked={cfg.festivo_factor === v} className={`rl-btn${cfg.festivo_factor === v ? ' rl-btn-primary' : ''}`}
+              onClick={() => cambiarFestivo(v)}>{cfg.festivo_factor === v && <Check />} {txt}</button>
+          ))}
+        </div>
+        <em className="ac-sutil">Ejemplo: si su turno vale $400, en festivo cobra {cfg.festivo_factor === 3 ? '$1,200 (triple)' : '$800 (doble)'}. Las semanas ya cerradas no cambian.</em>
+      </div>
       {ok && <span className="rd-estado ok"><Check /> Guardado</span>}
       {error && <div className="rl-error">{error}</div>}
       <DatosPatron cfg={cfg} onGuardado={setCfg} />

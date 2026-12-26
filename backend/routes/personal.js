@@ -137,6 +137,16 @@ db.exec(`
   )
 `);
 db.exec('CREATE INDEX IF NOT EXISTS idx_hor_publicado_fecha ON hor_publicado (fecha)');
+// Días festivos: se marcan en el horario semanal. Los turnos trabajados ese día se pagan al doble o al triple
+// (Configuración → Nómina, `festivo_factor`).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS hor_festivos (
+    fecha       TEXT PRIMARY KEY,
+    nombre      TEXT NOT NULL DEFAULT '',
+    creado_por_nombre TEXT DEFAULT '',
+    creado_en   TEXT DEFAULT (datetime('now'))
+  )
+`);
 try { db.exec('ALTER TABLE hor_semanas ADD COLUMN publicada_en TEXT') } catch {}
 try { db.exec("ALTER TABLE hor_semanas ADD COLUMN publicada_por_nombre TEXT DEFAULT ''") } catch {}
 try { db.exec('ALTER TABLE hor_semanas ADD COLUMN publicaciones INTEGER NOT NULL DEFAULT 0') } catch {}
@@ -222,12 +232,22 @@ function registrar(lunes, fecha, personalId, descripcion, usuario) {
 function configNomina() {
   const f = db.prepare("SELECT valor FROM act_config WHERE clave = 'nomina_config'").get();
   let v = {}; try { v = f ? JSON.parse(f.valor) : {} } catch {}
-  return { horas_extra: !!v.horas_extra, patron_nombre: String(v.patron_nombre || ''), patron_rfc: String(v.patron_rfc || '') };
+  return { horas_extra: !!v.horas_extra, patron_nombre: String(v.patron_nombre || ''), patron_rfc: String(v.patron_rfc || ''),
+    festivo_factor: Number(v.festivo_factor) === 3 ? 3 : 2 };
+}
+
+/** Festivos de una semana: { fecha: nombre }. */
+function festivosDe(lunes) {
+  const dias = diasDe(lunes);
+  return Object.fromEntries(db.prepare('SELECT fecha, nombre FROM hor_festivos WHERE fecha >= ? AND fecha <= ?').all([dias[0], dias[6]]).map(f => [f.fecha, f.nombre]));
 }
 
 /** Nómina de una semana, calculada del horario. */
 function calcularNomina(lunes) {
-  const pagaExtra = configNomina().horas_extra;
+  const cfg = configNomina();
+  const pagaExtra = cfg.horas_extra;
+  const factor = cfg.festivo_factor;
+  const festivos = festivosDe(lunes);
   const ts = Object.fromEntries(turnos().map(t => [t.codigo, t]));
   const celdas = celdasDe(lunes);
   const ajustes = db.prepare('SELECT * FROM hor_ajustes WHERE lunes = ? ORDER BY id').all([lunes]);
@@ -237,6 +257,7 @@ function calcularNomina(lunes) {
   const filas = personas.map(p => {
     const mias = celdas.filter(c => c.personal_id === p.id);
     let dias = 0, horas = 0, diasPagados = 0, extra = 0, ausencias = 0, base = 0;
+    const fest = { n: 0, monto: 0, dias: [] };
     const porTipo = { normal: { n: 0, monto: 0 }, doce: { n: 0, monto: 0 }, noche: { n: 0, monto: 0 }, especial: { n: 0, monto: 0 } };
     for (const c of mias) {
       const t = ts[c.turno];
@@ -247,24 +268,27 @@ function calcularNomina(lunes) {
       const esp = especialDe(c);
       const { como, monto } = esp ? { como: 'especial', monto: (p.tarifa || 0) / 8 * esp.horas } : pagoTurno(p, t);
       diasPagados++; base += monto; porTipo[como].n++; porTipo[como].monto += monto;
+      // Día festivo trabajado: el turno se paga `factor` veces (lo de más va aparte)
+      if (c.fecha in festivos) { fest.n++; fest.monto += monto * (factor - 1); fest.dias.push(c.fecha) }
     }
     // Si trabajó los 6 días, el séptimo (su descanso) se le paga como un turno normal
     const septimo = diasPagados >= 6 ? (p.tarifa || 0) : 0;
     const tarifaExtra = p.tarifa_extra || (p.tarifa || 0) / 8;
     const montoExtra = extra * tarifaExtra;
     const aj = ajustes.filter(a => a.personal_id === p.id);
-    const total = base + septimo + montoExtra + aj.reduce((s, a) => s + a.monto, 0);
+    const total = base + septimo + fest.monto + montoExtra + aj.reduce((s, a) => s + a.monto, 0);
     return {
       personal_id: p.id, nombre: p.nombre, puesto: p.puesto, seccion: p.seccion, activo: !!p.activo,
       tarifa: p.tarifa, tarifa_12: p.tarifa_12, tarifa_noche: p.tarifa_noche, tarifa_extra: dinero(tarifaExtra),
       dias, horas, dias_pagados: diasPagados, horas_extra: extra, ausencias,
       por_tipo: Object.fromEntries(Object.entries(porTipo).map(([k, v]) => [k, { n: v.n, monto: dinero(v.monto) }])),
       base: dinero(base), septimo: dinero(septimo), monto_extra: dinero(montoExtra),
+      festivo: { n: fest.n, monto: dinero(fest.monto), dias: fest.dias.sort() },
       ajustes: aj.map(a => ({ id: a.id, concepto: a.concepto, monto: a.monto, creado_por_nombre: a.creado_por_nombre })),
       total: dinero(total),
     };
   }).filter(f => f.activo || f.dias || f.ausencias || f.ajustes.length);
-  return { lunes, horas_extra_activas: pagaExtra, filas, total: dinero(filas.reduce((s, f) => s + f.total, 0)), sin_tarifa: filas.filter(f => !f.tarifa && f.dias).map(f => f.nombre) };
+  return { lunes, horas_extra_activas: pagaExtra, festivo_factor: factor, festivos, filas, total: dinero(filas.reduce((s, f) => s + f.total, 0)), sin_tarifa: filas.filter(f => !f.tarifa && f.dias).map(f => f.nombre) };
 }
 
 /** Turno de una persona con cuenta en una fecha (para Inicio y el Rol del día). */
@@ -543,6 +567,7 @@ router.get('/horario', requierePermiso('personal', 'ver'), (req, res) => {
     const pend = pendientesDe(lunes);
     res.json({
       horas_extra_activas: configNomina().horas_extra,
+      festivos: festivosDe(lunes), festivo_factor: configNomina().festivo_factor,
       publicacion: sem?.publicaciones ? { publicada_en: sem.publicada_en, publicada_por_nombre: sem.publicada_por_nombre || '', veces: sem.publicaciones } : null,
       pendientes: pend.map(x => ({ personal_id: x.personal_id, fecha: x.fecha })),
       lunes, dias: diasDe(lunes), hoy: L.hoyMexico(), turnos: turnos(), ausencias: AUSENCIAS,
@@ -639,6 +664,31 @@ router.put('/horario/celdas', requierePermiso('personal', 'editar'), (req, res) 
     } catch (e) { db.exec('ROLLBACK'); throw e }
     res.json({ cambiadas });
   } catch (err) { enviarError(res, err, 'No se pudo guardar el horario.') }
+});
+
+// PUT /api/gestion/personal/horario/festivo  { fecha, nombre }      → marca (o renombra) un día festivo
+// PUT /api/gestion/personal/horario/festivo  { fecha, quitar: true } → lo quita
+// Se aplica al momento (no espera a "Guardar horario"): solo cambia cuánto se paga ese día.
+router.put('/horario/festivo', requierePermiso('personal', 'editar'), (req, res) => {
+  const b = req.body || {};
+  try {
+    if (!L.esFecha(b.fecha)) throw L.errorUsuario('Fecha no válida.');
+    const lunes = lunesDe(b.fecha);
+    if (semanaCerrada(lunes)) throw L.errorUsuario('Esa semana ya se cerró para la nómina. Para cambiarla hay que reabrirla.', 409);
+    const antes = db.prepare('SELECT * FROM hor_festivos WHERE fecha = ?').get([b.fecha]);
+    if (b.quitar) {
+      if (antes) {
+        db.prepare('DELETE FROM hor_festivos WHERE fecha = ?').run([b.fecha]);
+        registrar(lunes, b.fecha, null, `Quitó el día festivo${antes.nombre ? ` "${antes.nombre}"` : ''}`, req.usuario);
+      }
+    } else {
+      const nombre = L.texto(b.nombre, 60);
+      db.prepare(`INSERT INTO hor_festivos (fecha, nombre, creado_por_nombre) VALUES (?, ?, ?)
+        ON CONFLICT(fecha) DO UPDATE SET nombre = excluded.nombre`).run([b.fecha, nombre, req.usuario.nombre || '']);
+      if (!antes || antes.nombre !== nombre) registrar(lunes, b.fecha, null, antes ? `Cambió el día festivo a "${nombre}"` : `Marcó día festivo${nombre ? ` "${nombre}"` : ''}`, req.usuario);
+    }
+    res.json({ festivos: festivosDe(lunes) });
+  } catch (err) { enviarError(res, err, 'No se pudo guardar el día festivo.') }
 });
 
 // POST /api/gestion/personal/horario/copiar  { de, a }  (lunes de cada semana) → copia los turnos, sin faltas ni notas
@@ -760,7 +810,12 @@ router.put('/config', requierePermiso('nomina', 'editar'), (req, res) => {
     if ('horas_extra' in b) nueva.horas_extra = !!b.horas_extra;
     if ('patron_nombre' in b) nueva.patron_nombre = String(b.patron_nombre || '').trim().slice(0, 120);
     if ('patron_rfc' in b) nueva.patron_rfc = String(b.patron_rfc || '').trim().toUpperCase().slice(0, 20);
+    if ('festivo_factor' in b) {
+      if (![2, 3].includes(Number(b.festivo_factor))) throw L.errorUsuario('Los días festivos se pagan al doble o al triple.');
+      nueva.festivo_factor = Number(b.festivo_factor);
+    }
     db.prepare("INSERT INTO act_config (clave, valor) VALUES ('nomina_config', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor").run([JSON.stringify(nueva)]);
+    if (antes.festivo_factor !== nueva.festivo_factor) registrar(lunesDe(L.hoyMexico()), null, null, `Los días festivos ahora se pagan al ${nueva.festivo_factor === 3 ? 'triple' : 'doble'}`, req.usuario);
     if (antes.horas_extra !== nueva.horas_extra) registrar(lunesDe(L.hoyMexico()), null, null, nueva.horas_extra ? 'Activó el pago de horas extra' : 'Desactivó el pago de horas extra', req.usuario);
     res.json(nueva);
   } catch (err) { enviarError(res, err, 'No se pudo guardar.') }

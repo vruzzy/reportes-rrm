@@ -14,7 +14,7 @@ export function montosRecibo(f) {
   const ajustes = f.ajustes || []
   const bonos = r2(ajustes.filter(a => a.monto > 0).reduce((s, a) => s + a.monto, 0))
   const descuentos = r2(-ajustes.filter(a => a.monto < 0).reduce((s, a) => s + a.monto, 0))
-  const sueldo = r2((f.base || 0) + (f.septimo || 0) + (f.monto_extra || 0))
+  const sueldo = r2((f.base || 0) + (f.festivo?.monto || 0) + (f.septimo || 0) + (f.monto_extra || 0))
   const percepciones = r2(sueldo + bonos)
   return { sueldo, bonos, descuentos, percepciones, neto: r2(percepciones - descuentos) }
 }

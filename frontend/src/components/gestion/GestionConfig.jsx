@@ -45,7 +45,7 @@ export default function GestionConfig({ usuario, onUsuario, permisos = {}, accio
     ] },
     { titulo: 'Módulos', items: [
       tiene('asistencia', 'editar') && { id: 'asistencia', label: 'Entradas y salidas', desc: 'Ubicación de la residencia y tolerancia de retardo', icon: MapPin },
-      tiene('nomina', 'editar') && { id: 'nomina', label: 'Nómina', desc: 'Qué se paga: horas extra (por ahora desactivadas)', icon: Wallet },
+      tiene('nomina', 'editar') && { id: 'nomina', label: 'Nómina', desc: 'Qué se paga: días festivos (doble o triple) y horas extra', icon: Wallet },
       tiene('nomina', 'editar') && { id: 'turnos', label: 'Turnos', desc: '7 a 7, 7 a 3, NT y descanso; con qué sueldo se paga cada uno', icon: Clock },
       tiene('actividades', 'editar') && { id: 'lista_rol', label: 'Lista del Rol del día', desc: 'Tareas y horarios de siempre', icon: ClipboardList },
       tiene('banos', 'editar') && { id: 'banos', label: 'Programa de baños', desc: 'Qué días se baña cada residente y quién lo baña', icon: Bath },

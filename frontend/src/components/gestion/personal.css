@@ -235,3 +235,19 @@
 .pe-rec-uno { padding: 6px 10px; font-size: 13.5px; }
 .pe-patron { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); max-width: 520px; }
 .pe-patron-pie { display: flex; align-items: center; gap: 12px; }
+
+/* Días festivos (horario semanal y nómina) */
+.pe-tabla thead th.festivo { background: var(--orange-50, rgba(240, 164, 58, .1)); }
+.pe-tabla td.festivo { background: rgba(240, 164, 58, .06); }
+.pe-festivo-tag { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 6px; font-style: normal; font-size: 12px; font-weight: 600;
+  color: var(--orange, #f0a43a); border: 1px solid var(--orange, #f0a43a); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pe-festivo-btn { display: block; margin: 4px auto 0; padding: 0; border: none; background: none; font: inherit; font-size: 12px; font-weight: 500;
+  color: var(--ink-3); cursor: pointer; }
+.pe-festivo-btn:hover { color: var(--rose-600); text-decoration: underline; }
+.pe-festivo-ideas { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.pe-festivo-idea { padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: none; font: inherit; font-size: 13.5px; color: var(--ink-2); cursor: pointer; }
+.pe-festivo-idea:hover { border-color: var(--line-h); }
+.pe-festivo-idea.activo { border-color: var(--rose); color: var(--rose-600); }
+.pe-turnos-det .festivo { color: var(--orange, #f0a43a); }
+.pe-factor { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.pe-factor-opc { display: flex; gap: 8px; flex-wrap: wrap; }
