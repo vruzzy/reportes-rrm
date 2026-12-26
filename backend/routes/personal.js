@@ -147,6 +147,9 @@ db.exec(`
     creado_en   TEXT DEFAULT (datetime('now'))
   )
 `);
+// Qué turnos se pagan como festivo ese día (códigos separados por coma; vacío = todos).
+// Ej.: el 24 solo la guardia NT, el 25 todos.
+try { db.exec("ALTER TABLE hor_festivos ADD COLUMN turnos TEXT NOT NULL DEFAULT ''") } catch {}
 try { db.exec('ALTER TABLE hor_semanas ADD COLUMN publicada_en TEXT') } catch {}
 try { db.exec("ALTER TABLE hor_semanas ADD COLUMN publicada_por_nombre TEXT DEFAULT ''") } catch {}
 try { db.exec('ALTER TABLE hor_semanas ADD COLUMN publicaciones INTEGER NOT NULL DEFAULT 0') } catch {}
@@ -236,11 +239,14 @@ function configNomina() {
     festivo_factor: Number(v.festivo_factor) === 3 ? 3 : 2 };
 }
 
-/** Festivos de una semana: { fecha: nombre }. */
+/** Festivos de una semana: { fecha: { nombre, turnos: [códigos] } } (turnos vacío = todos los turnos). */
 function festivosDe(lunes) {
   const dias = diasDe(lunes);
-  return Object.fromEntries(db.prepare('SELECT fecha, nombre FROM hor_festivos WHERE fecha >= ? AND fecha <= ?').all([dias[0], dias[6]]).map(f => [f.fecha, f.nombre]));
+  return Object.fromEntries(db.prepare('SELECT fecha, nombre, turnos FROM hor_festivos WHERE fecha >= ? AND fecha <= ?').all([dias[0], dias[6]])
+    .map(f => [f.fecha, { nombre: f.nombre, turnos: (f.turnos || '').split(',').filter(Boolean) }]));
 }
+/** ¿Ese turno de ese día se paga como festivo? (un horario especial cuenta por su turno base) */
+const esFestivo = (festivos, fecha, turno) => { const f = festivos[fecha]; return !!f && (!f.turnos.length || f.turnos.includes(turno)) };
 
 /** Nómina de una semana, calculada del horario. */
 function calcularNomina(lunes) {
@@ -269,7 +275,7 @@ function calcularNomina(lunes) {
       const { como, monto } = esp ? { como: 'especial', monto: (p.tarifa || 0) / 8 * esp.horas } : pagoTurno(p, t);
       diasPagados++; base += monto; porTipo[como].n++; porTipo[como].monto += monto;
       // Día festivo trabajado: el turno se paga `factor` veces (lo de más va aparte)
-      if (c.fecha in festivos) { fest.n++; fest.monto += monto * (factor - 1); fest.dias.push(c.fecha) }
+      if (esFestivo(festivos, c.fecha, c.turno)) { fest.n++; fest.monto += monto * (factor - 1); fest.dias.push(c.fecha) }
     }
     // Si trabajó los 6 días, el séptimo (su descanso) se le paga como un turno normal
     const septimo = diasPagados >= 6 ? (p.tarifa || 0) : 0;
@@ -683,9 +689,19 @@ router.put('/horario/festivo', requierePermiso('personal', 'editar'), (req, res)
       }
     } else {
       const nombre = L.texto(b.nombre, 60);
-      db.prepare(`INSERT INTO hor_festivos (fecha, nombre, creado_por_nombre) VALUES (?, ?, ?)
-        ON CONFLICT(fecha) DO UPDATE SET nombre = excluded.nombre`).run([b.fecha, nombre, req.usuario.nombre || '']);
-      if (!antes || antes.nombre !== nombre) registrar(lunes, b.fecha, null, antes ? `Cambió el día festivo a "${nombre}"` : `Marcó día festivo${nombre ? ` "${nombre}"` : ''}`, req.usuario);
+      // Turnos de trabajo elegidos; si son todos (o ninguno) se guarda vacío = todos
+      const trabajo = turnos().filter(t => t.tipo === 'trabajo').map(t => t.codigo);
+      const elegidos = [...new Set((Array.isArray(b.turnos) ? b.turnos : []).map(String))].filter(x => trabajo.includes(x));
+      if (Array.isArray(b.turnos) && b.turnos.length && !elegidos.length) throw L.errorUsuario('Elige al menos un turno.');
+      const activosTrabajo = turnos().filter(t => t.tipo === 'trabajo' && t.activo).map(t => t.codigo);
+      const lista = activosTrabajo.every(x => elegidos.includes(x)) ? '' : elegidos.join(',');
+      db.prepare(`INSERT INTO hor_festivos (fecha, nombre, turnos, creado_por_nombre) VALUES (?, ?, ?, ?)
+        ON CONFLICT(fecha) DO UPDATE SET nombre = excluded.nombre, turnos = excluded.turnos`).run([b.fecha, nombre, lista, req.usuario.nombre || '']);
+      const ts = Object.fromEntries(turnos().map(t => [t.codigo, t.etiqueta]));
+      const cuales = lista ? ` (solo ${lista.split(',').map(x => ts[x] || x).join(', ')})` : '';
+      if (!antes || antes.nombre !== nombre || (antes.turnos || '') !== lista) {
+        registrar(lunes, b.fecha, null, `${antes ? 'Cambió el' : 'Marcó'} día festivo${nombre ? ` "${nombre}"` : ''}${cuales}`, req.usuario);
+      }
     }
     res.json({ festivos: festivosDe(lunes) });
   } catch (err) { enviarError(res, err, 'No se pudo guardar el día festivo.') }

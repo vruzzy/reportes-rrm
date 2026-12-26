@@ -251,3 +251,6 @@
 .pe-turnos-det .festivo { color: var(--orange, #f0a43a); }
 .pe-factor { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
 .pe-factor-opc { display: flex; gap: 8px; flex-wrap: wrap; }
+.pe-festivo-solo { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 500; color: var(--orange, #f0a43a); }
+.pe-festivo-turnos { border: none; padding: 0; margin: 12px 0 6px; display: flex; flex-direction: column; gap: 10px; }
+.pe-festivo-turnos legend { margin-bottom: 8px; }

@@ -143,7 +143,7 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
     setFestivo(null); setError('')
     try {
       await enviar(`${API}/horario/festivo`, 'PUT', cuerpo)
-      setAviso(cuerpo.quitar ? 'Se quitó el día festivo.' : `Día festivo guardado. Quien trabaje ese día cobra el turno al ${datos.festivo_factor === 3 ? 'triple' : 'doble'}.`)
+      setAviso(cuerpo.quitar ? 'Se quitó el día festivo.' : `Día festivo guardado. Los turnos elegidos de ese día se pagan al ${datos.festivo_factor === 3 ? 'triple' : 'doble'}.`)
       await cargar()
     } catch (e) { setError(e.message) }
   }
@@ -236,13 +236,15 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
               <tr>
                 <th className="pe-th-nombre">Nombre</th>
                 {datos.dias.map((f, i) => {
-                  const esFest = f in (datos.festivos || {})
+                  const fe = datos.festivos?.[f]
+                  const solo = fe?.turnos?.length ? `solo ${fe.turnos.map(x => ts[x]?.etiqueta || x).join(', ')}` : ''
                   return (
-                    <th key={f} className={[f === datos.hoy && 'hoy', esFest && 'festivo'].filter(Boolean).join(' ')}>
+                    <th key={f} className={[f === datos.hoy && 'hoy', fe && 'festivo'].filter(Boolean).join(' ')}>
                       <span>{DIAS_SEMANA[i].largo}</span><em>{fechaCorta(f).replace(/ \d{4}$/, '')}</em>
-                      {esFest && <b className="pe-festivo-tag" title={datos.festivos[f] || 'Día festivo'}>{datos.festivos[f] || 'Festivo'} · {datos.festivo_factor === 3 ? 'triple' : 'doble'}</b>}
+                      {fe && <b className="pe-festivo-tag" title={[fe.nombre || 'Día festivo', solo || 'todos los turnos'].join(' · ')}>{fe.nombre || 'Festivo'} · {datos.festivo_factor === 3 ? 'triple' : 'doble'}</b>}
+                      {solo && <small className="pe-festivo-solo">{solo}</small>}
                       {editable && (
-                        <button className="pe-festivo-btn" onClick={() => setFestivo(f)}>{esFest ? 'Cambiar' : '+ Festivo'}</button>
+                        <button className="pe-festivo-btn" onClick={() => setFestivo(f)}>{fe ? 'Cambiar' : '+ Festivo'}</button>
                       )}
                     </th>
                   )
@@ -262,7 +264,7 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
                         const c = celdas[`${p.id}|${f}`], t = ts[c?.turno]
                         const cls = claseCelda(c, t)
                         return (
-                          <td key={f} className={[f === datos.hoy && 'hoy', f in (datos.festivos || {}) && 'festivo'].filter(Boolean).join(' ')}>
+                          <td key={f} className={[f === datos.hoy && 'hoy', t?.tipo === 'trabajo' && !c.ausencia && festivoAplica(datos.festivos, f, c.turno) && 'festivo'].filter(Boolean).join(' ')}>
                             <button className={`pe-celda ${cls}${c?.especial ? ' especial' : ''}${pincel ? ' pintando' : ''}${datos.publicacion && pendientes.has(`${p.id}|${f}`) ? ' pendiente' : ''}`} onClick={() => tocarCelda(p, f)} disabled={!editable}
                               title={[c?.ausencia && datos.ausencias[c.ausencia], c?.nota, c?.actualizado_por_nombre && `Cambió: ${c.actualizado_por_nombre}`].filter(Boolean).join(' · ')}>
                               <b>{c?.turno ? (c.especial?.etiqueta || t?.etiqueta || c.turno) : '/'}</b>
@@ -318,7 +320,7 @@ function Horario({ lunes, setLunes, puedeEditar, verNomina, puedeNomina, onIrPer
 
       {recibos && <DialogoRecibos lunes={lunes} nomina={nomina} onCerrar={() => setRecibos(false)} />}
       {festivo && (
-        <DialogoFestivo fecha={festivo} nombre={datos.festivos?.[festivo]} existe={festivo in (datos.festivos || {})} factor={datos.festivo_factor}
+        <DialogoFestivo fecha={festivo} actual={datos.festivos?.[festivo]} turnos={activos.filter(t => t.tipo === 'trabajo')} factor={datos.festivo_factor}
           onCerrar={() => setFestivo(null)} onGuardar={guardarFestivo} />
       )}
       {editando && (
@@ -421,25 +423,44 @@ function DialogoRecibos({ lunes, nomina, onCerrar }) {
 }
 
 // ── Nómina ───────────────────────────────────────────────────────────────────
-const FESTIVOS_COMUNES = ['Año Nuevo', 'Día de la Constitución', 'Natalicio de Benito Juárez', 'Día del Trabajo', 'Día de la Independencia', 'Revolución Mexicana', 'Navidad']
+/** ¿Ese turno de ese día se paga como festivo? (lista vacía = todos los turnos) */
+const festivoAplica = (festivos, fecha, turno) => { const f = festivos?.[fecha]; return !!f && (!f.turnos?.length || f.turnos.includes(turno)) }
+
+const FESTIVOS_COMUNES = ['Nochebuena', 'Año Nuevo', 'Día de la Constitución', 'Natalicio de Benito Juárez', 'Día del Trabajo', 'Día de la Independencia', 'Revolución Mexicana', 'Navidad']
 
 /** Marcar, renombrar o quitar un día festivo. */
-function DialogoFestivo({ fecha, nombre = '', existe, factor, onCerrar, onGuardar }) {
-  const [txt, setTxt] = useState(nombre)
+function DialogoFestivo({ fecha, actual, turnos, factor, onCerrar, onGuardar }) {
+  const existe = !!actual
+  const [txt, setTxt] = useState(actual?.nombre || '')
+  // Sin lista guardada = todos los turnos
+  const [elegidos, setElegidos] = useState(() => new Set(actual?.turnos?.length ? actual.turnos : turnos.map(t => t.codigo)))
   const veces = factor === 3 ? 'triple' : 'doble'
+  const cambiar = (cod) => setElegidos(s => { const n = new Set(s); n.has(cod) ? n.delete(cod) : n.add(cod); return n })
+  const nombreTurno = (t) => `${t.etiqueta}${t.inicio && t.fin ? ` (${t.inicio}–${t.fin})` : ''}`
   return (
     <Dialogo titulo={existe ? 'Día festivo' : 'Marcar día festivo'} sub={fechaLarga(fecha)} onCerrar={onCerrar}
       pie={<>
         {existe && <button className="rl-btn" onClick={() => onGuardar({ fecha, quitar: true })}><X /> Quitar festivo</button>}
         <button className="rl-btn" onClick={onCerrar}>Cancelar</button>
-        <button className="rl-btn rl-btn-primary" onClick={() => onGuardar({ fecha, nombre: txt })}><Check /> Guardar</button>
+        <button className="rl-btn rl-btn-primary" disabled={!elegidos.size} onClick={() => onGuardar({ fecha, nombre: txt, turnos: [...elegidos] })}><Check /> Guardar</button>
       </>}>
       <label className="ac-campo"><span className="ac-campo-titulo">Nombre (opcional)</span>
         <input className="md-input" value={txt} maxLength={60} placeholder="Por ejemplo: Navidad" onChange={e => setTxt(e.target.value)} autoFocus /></label>
       <div className="pe-festivo-ideas">
         {FESTIVOS_COMUNES.map(n => <button key={n} type="button" className={`pe-festivo-idea${txt === n ? ' activo' : ''}`} onClick={() => setTxt(n)}>{n}</button>)}
       </div>
-      <p className="ac-sutil">Quien trabaje este día cobra su turno al <b>{veces}</b>. Se ve en la nómina y en los recibos. Se cambia a doble o triple en Configuración → Nómina.</p>
+      <fieldset className="pe-festivo-turnos">
+        <legend className="ac-campo-titulo">¿Qué turnos se pagan al {veces}?</legend>
+        {turnos.map(t => (
+          <label key={t.codigo} className="pe-interruptor">
+            <input type="checkbox" checked={elegidos.has(t.codigo)} onChange={() => cambiar(t.codigo)} />
+            <span><strong>{nombreTurno(t)}</strong></span>
+          </label>
+        ))}
+        {!elegidos.size && <span className="rl-error">Elige al menos un turno.</span>}
+      </fieldset>
+      <p className="ac-sutil">Por ejemplo, el 24 de diciembre marca solo <b>NT</b> (la guardia de Nochebuena) y el 25 todos. El turno nocturno cuenta en el día en que entra.
+        Un horario especial cuenta como el turno de su celda. Se ve en la nómina y en los recibos; doble o triple se cambia en Configuración → Nómina.</p>
     </Dialogo>
   )
 }
